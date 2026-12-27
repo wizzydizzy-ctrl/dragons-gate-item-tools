@@ -2,7 +2,7 @@
 -- sellall adds haggle [on|off]. Typing sellall alone previews the sale.
 -- A trigger can call expandAlias("getall") or expandAlias("sellall start").
 -- Room pickup leaves food on the ground.
--- Sales are limited to the initial carried inventory. Backpacks and equipped gear are protected.
+-- Sales are limited to the initial carried inventory. Backpacks, equipped gear, and broken items are protected.
 local catalog, version, sharedLoot, lootValues = ...
 if not catalog then
     local directory = assert(debug.getinfo(1, "S").source:match("^@(.*/)"))
@@ -30,6 +30,10 @@ local function protected(name)
     return name:match("%f[%a]backpacks?%f[%A]") or name:match("%f[%a]packs?%f[%A]$")
 end
 
+local function broken(name)
+    return name:lower():match("%f[%a]broken%f[%A]") ~= nil
+end
+
 local function coins(name)
     return name:match("^silver coins?$") or name:match("^gold coins?$") or name:match("^copper coins?$")
 end
@@ -53,12 +57,12 @@ local function food(name)
         or name:match("%f[%a]canteens?$") or name:match("%f[%a]potions?$")
 end
 
-local function selectors(name, selling)
+local function selectors(name, selling, includeRejected)
     if coins(name) then return { "coin" } end
     local row, words = catalog[name] or {}, wordsIn(name)
     local candidates, seen = {}, {}
     local function add(word)
-        if word and sharedLoot and sharedLoot.rejected
+        if word and not includeRejected and sharedLoot and sharedLoot.rejected
             and sharedLoot.rejected(selling and "sale" or "pickup", name, word) then return end
         if word and not seen[word] and not preposition[word] and not generic[word] then
             candidates[#candidates + 1] = word
@@ -254,7 +258,8 @@ local function overlapsProtectedItem(state, key)
         for _, word in ipairs(wordsIn(name)) do
             if word:sub(1, #key) == key then return true end
         end
-        for _, selector in ipairs(selectors(name, state.selling)) do
+        local base = name:gsub("^broken%s+", ""):gsub("%s+%(broken%)$", "")
+        for _, selector in ipairs(selectors(base, state.selling, true)) do
             if selector:sub(1, #key) == key then return true end
         end
     end
@@ -263,7 +268,7 @@ end
 
 local function plan(state)
     for _, item in ipairs(state.items) do
-        if (state.selling and protected(item.name)) or (not state.selling and food(item.name)) then
+        if (state.selling and (item.broken or protected(item.name))) or (not state.selling and food(item.name)) then
             state.protectedNames[item.name] = true
         end
     end
@@ -272,7 +277,8 @@ local function plan(state)
         if state.protectedNames[item.name] then
             item.skip, item.fixed = true, true
             if not state.selling then item.reason = "food"
-            else item.reason = protected(item.name) and "backpack" or "same name as equipped gear" end
+            elseif item.broken then item.reason = "broken"
+            else item.reason = protected(item.name) and "backpack" or "same name as equipped or broken gear" end
         else
             item.candidates = {}
             for _, key in ipairs(selectors(item.name, state.selling)) do
@@ -341,7 +347,7 @@ local function observeInventory(state, line)
     if state.section == "equipped" then
         state.protectedNames[name] = true
     elseif name ~= "" then
-        state.items[#state.items + 1] = {name = name, next = 1}
+        state.items[#state.items + 1] = {name = name, next = 1, broken = broken(line)}
     end
 end
 
@@ -366,7 +372,7 @@ local function observeResult(state, line)
         local sold = lower:match("the merchant hands you .- for (.+)%.$")
         if sold then
             local name = normalize(sold)
-            if protected(name) or state.protectedNames[name] then
+            if broken(name) or protected(name) or state.protectedNames[name] then
                 return stop("The merchant reported a protected item. Check your inventory.")
             end
             local listed
@@ -443,6 +449,9 @@ local function start(selling, preview)
     state.trigger = tempRegexTrigger([[^(.+)$]], function()
         if running ~= state then return end
         local line = matches[2]:match("^[%s%c]*(.-)[%s%c]*$")
+        if selling and (line:match("^Your .+ just broke!$") or line:match("^You break .+[.!]$")) then
+            return stop("An item broke. Start a new sale to refresh inventory.")
+        end
         local delay = tonumber(line:match("^%[([%d.]+) sec%. delay%]$"))
         if delay then
             state.delayUntil = math.max(state.delayUntil, getEpoch() + delay + 0.25)
@@ -475,7 +484,8 @@ local function start(selling, preview)
             return
         end
         if verb == "shop" or verb == "get" or verb == "take" or verb == "drop" or verb == "put"
-            or verb == "wear" or verb == "ready" or verb == "remove" or verb == "unready" or verb == "give" then
+            or verb == "wear" or verb == "ready" or verb == "remove" or verb == "unready" or verb == "give"
+            or verb == "break" or verb == "throw" then
             stop("Another inventory command was sent. Start a new sale when ready.")
         end
     end)

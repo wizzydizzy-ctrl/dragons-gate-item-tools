@@ -36,7 +36,7 @@ sellall haggle off
 sellall stop
 ```
 
-`sellall` previews the carried items eligible for sale. `sellall start` scans your inventory and sells the listed items the shop accepts. Equipped gear, backpacks, and their contents are protected. Haggle mode is on by default and your choice is saved in the profile. Items refused by the shop are skipped. A room change or another inventory command stops the sale.
+`sellall` previews the carried items eligible for sale. `sellall start` scans your inventory and sells the listed items the shop accepts. Broken items, equipped gear, backpacks, and their contents are protected. Haggle mode is on by default and your choice is saved in the profile. Items refused by the shop are skipped. A room change or another inventory command stops the sale.
 
 Stay present and able to respond while using Item Tools. See the [Dragon’s Gate Rules of Conduct](https://dragons-gate.com/legal/rules/).
 
