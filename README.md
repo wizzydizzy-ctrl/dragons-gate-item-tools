@@ -24,7 +24,7 @@ getall preview
 getall stop
 ```
 
-`getall` looks at the room and picks up items it can identify, including coins. It skips recognized food, leaves containers closed, and stops if your inventory is full or you leave the room. `getall preview` lists candidates without picking them up.
+`getall` looks at the room and picks up items it can identify, including coins. It skips recognized food and drinks, leaves containers closed, and stops if your inventory is full or you leave the room. `getall preview` lists candidates without picking them up.
 
 ## Sell carried items
 
@@ -39,6 +39,8 @@ sellall stop
 `sellall` previews the carried items eligible for sale. `sellall start` scans your inventory and sells the listed items the shop accepts. Equipped gear, backpacks, and their contents are protected. Haggle mode is on by default and your choice is saved in the profile. Items refused by the shop are skipped. A room change or another inventory command stops the sale.
 
 Stay present and able to respond while using Item Tools. See the [Dragon’s Gate Rules of Conduct](https://dragons-gate.com/legal/rules/).
+
+Pickup words are shared with compatible packages in this Mudlet profile. Merchant sale words are remembered separately. Known room loot is sorted by base value after coins.
 
 ## Status and updates
 

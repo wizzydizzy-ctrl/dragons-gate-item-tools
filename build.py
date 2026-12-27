@@ -58,8 +58,10 @@ def build(version, output):
     functions = ",\n".join(lua_function(HERE / fn) for fn in ("updater.lua", "sha256.lua"))
     catalog = lua_function(HERE / "data" / "DragonGateItemSelectors.lua")
     engine = lua_function(HERE / "src" / "DragonGateItemTools.lua")
+    shared = lua_function(HERE / "data" / "DragonGateLootWords.lua")
+    values = lua_function(HERE / "data" / "DragonGateLootValues.lua")
     runtime = (bootstrap + f'initialize({{version = "{version}", catalog = ({catalog})(),'
-               f' engine = {engine}}}, {functions})\n')
+               f' engine = {engine}, sharedLoot = {shared}, lootValues = ({values})()}}, {functions})\n')
     installer_name = NAME + "Installer"
     installer = (
         bootstrap + "tempTimer(0.25, function()\n"

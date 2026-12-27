@@ -140,7 +140,14 @@ if lfs.attributes(localCatalog, "mode") == "file" then
     end
 end
 
-config.engine(catalog, config.version)
+local lootValues = config.lootValues
+local localValues = home .. "/DragonGateCombat/LocalCatalogs/DragonGateLootValues.lua"
+if lfs.attributes(localValues, "mode") == "file" then
+    local ok, rows = pcall(dofile, localValues)
+    if ok and type(rows) == "table" then lootValues = rows end
+end
+DGSharedLootWords = DGSharedLootWords or config.sharedLoot()
+config.engine(catalog, config.version, DGSharedLootWords, lootValues)
 local tools = DGItemTools
 local settings = readJSON("settings.json")
 if type(settings.haggle) == "boolean" then tools.haggle = settings.haggle end

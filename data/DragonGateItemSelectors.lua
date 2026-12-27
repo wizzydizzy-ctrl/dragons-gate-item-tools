@@ -106,7 +106,7 @@ return {
     ["glass flask"] = { ground = { "flask" } },
     ["gleaming glass marble"] = { ground = { "marb", "marble" }, shop = { "marb" } },
     ["gleaming tiger's eye quartz marble"] = { ground = { "marb" } },
-    ["glistening pear cut gem"] = { container = { "gem" }, shop = { "pear" } },
+    ["glistening pear cut gem"] = { ground = { "pear" }, container = { "gem" }, shop = { "pear" } },
     ["glistening yellowed fungus"] = { food = true },
     ["glossy iron box"] = { ground = { "box" } },
     ["glossy iron coffer"] = { ground = { "coff" } },
@@ -323,4 +323,7 @@ return {
     ["yellow suede chamois gloves"] = { ground = { "glove" }, shop = { "gloves" } },
     ["yellowed fungus"] = { food = true },
     ["yellowed yellowed fungus"] = { food = true },
+    ["light battle scarred ebony parrying shield"] = { ground = { "parrying" } },
+    ["small iron animal snare"] = { ground = { "animal" } },
+    ["emerald owl figurine"] = { candidate = { "owl" } },
 }

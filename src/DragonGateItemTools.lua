@@ -3,7 +3,7 @@
 -- A trigger can call expandAlias("getall") or expandAlias("sellall start").
 -- Room pickup leaves food on the ground.
 -- Sales are limited to the initial carried inventory. Backpacks and equipped gear are protected.
-local catalog, version = ...
+local catalog, version, sharedLoot, lootValues = ...
 if not catalog then
     local directory = assert(debug.getinfo(1, "S").source:match("^@(.*/)"))
     catalog = assert(loadfile(directory .. "DragonGateItemSelectors.lua"))()
@@ -40,10 +40,17 @@ local function wordsIn(name)
     return words
 end
 
+local function itemValue(name)
+    return lootValues and (lootValues[name] or lootValues[name:gsub("^light ", "")]) or nil
+end
+
 local function food(name)
     local base = name:gsub("^half%-eaten ", ""):gsub("^partially eaten ", "")
     local row = catalog[base]
-    return row and row.food
+    local value = itemValue(base)
+    return (row and (row.food or row.drink)) or (value and (value.kind == 17 or value.kind == 18))
+        or name:match("%f[%a]waterskins?$")
+        or name:match("%f[%a]canteens?$") or name:match("%f[%a]potions?$")
 end
 
 local function selectors(name, selling)
@@ -71,6 +78,10 @@ local function selectors(name, selling)
                 add(full)
             end
         end
+    end
+    if sharedLoot then
+        local learned = (selling and sharedLoot.sale or sharedLoot.pickup)[name]
+        if type(learned) == "string" and learned:match("^[a-z][a-z0-9'-]+$") then add(learned) end
     end
     if selling then addEvidence(row.shop) end
     addEvidence(row.ground)
@@ -154,6 +165,11 @@ local function removeItem(state, name)
         if item.name == name or (coins(item.name) and coins(name)
             and item.name:gsub("s$", "") == name:gsub("s$", "")) then
             table.remove(state.items, index)
+            if state.pickOrder then
+                for position, entry in ipairs(state.pickOrder) do
+                    if entry == item then table.remove(state.pickOrder, position); break end
+                end
+            end
             return true
         end
     end
@@ -165,6 +181,9 @@ local function cleanupSelection(state, reason)
 end
 
 local function acknowledgeItem(state, name)
+    if sharedLoot and state.target and state.target.name == name and state.word and not state.interleaved then
+        sharedLoot.remember(state.selling and "sale" or "pickup", name, state.word)
+    end
     if removeItem(state, name) then state.done = state.done + 1 end
     -- Successful removals can change every selector's ordinal.
     state.tried = {}
@@ -180,7 +199,7 @@ local function ordinal(number, key)
 end
 
 local function selectNext(state)
-    for _, item in ipairs(state.items) do
+    for _, item in ipairs(state.pickOrder or state.items) do
         if not item.skip then
             if #item.candidates == 0 or item.next > #item.candidates then
                 item.skip = true
@@ -200,7 +219,7 @@ local function selectNext(state)
                 local selector = ordinal(number, key)
                 if not state.tried[selector] then
                     state.tried[selector] = true
-                    state.target = item
+                    state.target, state.word, state.interleaved = item, key, false
                     return selector
                 end
                 -- Try the next candidate for this same item on the next tick.
@@ -264,6 +283,19 @@ local function plan(state)
                 list[#list + 1] = item.name .. " [" .. (item.candidates[1] or "unknown") .. "]"
             end
         end
+    end
+    if not state.selling and lootValues then
+        state.pickOrder = {}
+        for index, item in ipairs(state.items) do
+            item.roomOrder = index
+            local value = itemValue(item.name)
+            item.cost = coins(item.name) and math.huge or (value and value.cost or -1)
+            state.pickOrder[#state.pickOrder + 1] = item
+        end
+        table.sort(state.pickOrder, function(a, b)
+            if a.cost == b.cost then return a.roomOrder < b.roomOrder end
+            return a.cost > b.cost
+        end)
     end
     if state.preview then
         local label = state.selling and "Carried sale candidates" or "Pickup candidates"
@@ -426,8 +458,12 @@ local function start(selling, preview)
     register("sysDisconnectionEvent", function() stop("Disconnected.") end)
     register("sysDataSendRequest", function(_, command)
         -- Another item command can change the inventory order used by the sale.
-        if state.sending or not state.selling or state.preview then return end
+        if state.sending or state.preview then return end
         local verb = command:lower():match("^%s*(%a+)")
+        if not state.selling then
+            if state.phase == "get" and (verb == "get" or verb == "take") then state.interleaved = true end
+            return
+        end
         if verb == "shop" or verb == "get" or verb == "take" or verb == "drop" or verb == "put"
             or verb == "wear" or verb == "ready" or verb == "remove" or verb == "unready" or verb == "give" then
             stop("Another inventory command was sent. Start a new sale when ready.")
