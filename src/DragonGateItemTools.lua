@@ -1,0 +1,481 @@
+-- getall [start|preview|stop|status|help|check|update|rollback]
+-- sellall adds haggle [on|off]. Typing sellall alone previews the sale.
+-- A trigger can call expandAlias("getall") or expandAlias("sellall start").
+-- Room pickup leaves food on the ground.
+-- Sales are limited to the initial carried inventory. Backpacks and equipped gear are protected.
+local catalog, version = ...
+if not catalog then
+    local directory = assert(debug.getinfo(1, "S").source:match("^@(.*/)"))
+    catalog = assert(loadfile(directory .. "DragonGateItemSelectors.lua"))()
+end
+
+local tools = { version = version or "1.1.0", haggle = not DGItemTools or DGItemTools.haggle ~= false }
+local running
+local notBefore = 0
+local preposition = { of = true, ["in"] = true, ["for"] = true, with = true, from = true, on = true, ["and"] = true }
+local generic = { all = true, any = true, confirm = true, everything = true, up = true }
+
+local function say(message)
+    echo("\n[DG Items] " .. message .. "\n")
+end
+
+local function normalize(value)
+    local name = value:lower():gsub("%s+", " "):match("^%s*(.-)%s*$")
+    name = name:gsub("^a pair of ", ""):gsub("^a set of ", "")
+    name = name:gsub("^an? ", ""):gsub("^some ", ""):gsub("^the ", ""):gsub("^%d+ ", "")
+    return (name:gsub("^closed ", ""):gsub("^open ", ""))
+end
+
+local function protected(name)
+    return name:match("%f[%a]backpacks?%f[%A]") or name:match("%f[%a]packs?%f[%A]$")
+end
+
+local function coins(name)
+    return name:match("^silver coins?$") or name:match("^gold coins?$") or name:match("^copper coins?$")
+end
+
+local function wordsIn(name)
+    local words = {}
+    for word in name:gmatch("[a-z][a-z0-9'-]*") do words[#words + 1] = word end
+    return words
+end
+
+local function food(name)
+    local base = name:gsub("^half%-eaten ", ""):gsub("^partially eaten ", "")
+    local row = catalog[base]
+    return row and row.food
+end
+
+local function selectors(name, selling)
+    if coins(name) then return { "coin" } end
+    local row, words = catalog[name] or {}, wordsIn(name)
+    local candidates, seen = {}, {}
+    local function add(word)
+        if word and not seen[word] and not preposition[word] and not generic[word] then
+            candidates[#candidates + 1] = word
+            seen[word] = true
+        end
+    end
+    local function addEvidence(selectorsForAction)
+        for _, observed in ipairs(selectorsForAction or {}) do
+            if observed:match("^[a-z][a-z0-9'-]*$") then
+                -- Expand a logged abbreviation only when one full word matches it.
+                local full
+                for _, word in ipairs(words) do
+                    if word == observed then full = word; break end
+                    if word:sub(1, #observed) == observed then
+                        if full and full ~= word then full = false; break end
+                        full = word
+                    end
+                end
+                add(full)
+            end
+        end
+    end
+    if selling then addEvidence(row.shop) end
+    addEvidence(row.ground)
+    addEvidence(row.container)
+    if not selling then addEvidence(row.shop) end
+    -- "barrel of water" and "quiver of arrows" need both kinds of noun candidates.
+    for index, word in ipairs(words) do
+        if preposition[word] and word ~= "and" then add(words[index - 1]); break end
+    end
+    addEvidence(row.candidate)
+    add(words[#words])
+    for index = #words - 1, 1, -1 do add(words[index]) end
+    return candidates
+end
+
+local function roomNumber()
+    return tonumber(gmcp and gmcp.Room and gmcp.Room.Info and gmcp.Room.Info.num)
+end
+
+local function character()
+    return gmcp and gmcp.Char and gmcp.Char.Status and gmcp.Char.Status.name
+end
+
+local function updateRoundtime(state, now)
+    local char = gmcp and gmcp.Char
+    local remaining = tonumber(char and char.Vitals and char.Vitals.roundtime)
+    if remaining and remaining >= 0 and remaining ~= state.lastRoundtime then
+        state.lastRoundtime, state.gmcpReadyAt = remaining, now + remaining
+    end
+end
+
+local function readyAt(state)
+    return math.max(notBefore, state.delayUntil, state.gmcpReadyAt)
+end
+
+local function status()
+    local text = "Idle."
+    if running then
+        local state, now = running, getEpoch()
+        updateRoundtime(state, now)
+        local remaining = math.ceil(readyAt(state) - now)
+        text = (state.selling and "Selling" or "Picking up") .. ". Completed " .. state.done .. "."
+        if remaining > 0 then
+            text = text .. (" Next command in %ds."):format(remaining)
+        elseif state.target then
+            text = text .. " Current item: " .. state.target.name .. "."
+        elseif state.phase == "scan" then
+            text = text .. (state.selling and " Reading inventory." or " Reading the room.")
+        end
+    end
+    say("v" .. tools.version .. ". " .. text .. " Haggle " .. (tools.haggle and "on." or "off."))
+end
+
+local function stop(reason)
+    local state = running
+    if not state then return end
+    running = nil
+    if state.timer then killTimer(state.timer) end
+    if state.trigger then killTrigger(state.trigger) end
+    for _, handler in ipairs(state.handlers) do killAnonymousEventHandler(handler) end
+    if reason then say(reason) end
+end
+
+local function finish()
+    local state = running
+    local verb = state.selling and "Sold" or "Picked up"
+    local skipped = #state.items
+    stop()
+    say(("%s %d. Left %d."):format(verb, state.done, skipped))
+    if skipped > 0 then
+        local names = {}
+        for _, item in ipairs(state.items) do
+            names[#names + 1] = item.name .. (item.reason and " (" .. item.reason .. ")" or "")
+        end
+        say(table.concat(names, ", "))
+    end
+end
+
+local function removeItem(state, name)
+    for index, item in ipairs(state.items) do
+        if item.name == name or (coins(item.name) and coins(name)
+            and item.name:gsub("s$", "") == name:gsub("s$", "")) then
+            table.remove(state.items, index)
+            return true
+        end
+    end
+end
+
+local function cleanupSelection(state, reason)
+    if state.target then state.target.reason = reason or state.target.reason end
+    state.phase, state.target, state.deadline = "next", nil, nil
+end
+
+local function acknowledgeItem(state, name)
+    if removeItem(state, name) then state.done = state.done + 1 end
+    -- Successful removals can change every selector's ordinal.
+    state.tried = {}
+    for _, item in ipairs(state.items) do
+        item.next, item.skip, item.reason = 1, item.fixed, item.fixed and item.reason or nil
+    end
+    cleanupSelection(state)
+end
+
+local function ordinal(number, key)
+    if number == 1 then return key end
+    return number .. " " .. key
+end
+
+local function selectNext(state)
+    for _, item in ipairs(state.items) do
+        if not item.skip then
+            if #item.candidates == 0 or item.next > #item.candidates then
+                item.skip = true
+                item.reason = item.reason or (state.selling and "no safe or accepted selector" or "no accepted selector")
+            else
+                local key = item.candidates[item.next]
+                item.next = item.next + 1
+                local number = 0
+                for _, entry in ipairs(state.items) do
+                    if (" " .. entry.name .. " "):find(" " .. key .. " ", 1, true)
+                        or (key == "coin" and coins(entry.name))
+                        or (entry.candidates and entry.candidates[1] == key) or entry == item then
+                        number = number + 1
+                    end
+                    if entry == item then break end
+                end
+                local selector = ordinal(number, key)
+                if not state.tried[selector] then
+                    state.tried[selector] = true
+                    state.target = item
+                    return selector
+                end
+                -- Try the next candidate for this same item on the next tick.
+                return
+            end
+        end
+    end
+    finish()
+end
+
+local function addItems(state, text)
+    local conjunctions = { "a", "an", "some", "the" }
+    for _, article in ipairs(conjunctions) do
+        text = text:gsub(",?%s+and%s+" .. article .. "%s+", ", " .. article .. " ")
+    end
+    text = text:gsub(",?%s+and%s+(%d+%s+)", ", %1")
+    for label in text:gmatch("[^,]+") do
+        local name = normalize(label)
+        if name:match("^[a-z0-9][a-z0-9'’()%- ]*$") then
+            state.items[#state.items + 1] = {name = name, next = 1}
+        end
+    end
+end
+
+local function overlapsProtectedItem(state, key)
+    for name in pairs(state.protectedNames) do
+        -- The game can also treat a whole word as an abbreviation for another item.
+        for _, word in ipairs(wordsIn(name)) do
+            if word:sub(1, #key) == key then return true end
+        end
+        for _, selector in ipairs(selectors(name, state.selling)) do
+            if selector:sub(1, #key) == key then return true end
+        end
+    end
+    return false
+end
+
+local function plan(state)
+    for _, item in ipairs(state.items) do
+        if (state.selling and protected(item.name)) or (not state.selling and food(item.name)) then
+            state.protectedNames[item.name] = true
+        end
+    end
+    local list = {}
+    for _, item in ipairs(state.items) do
+        if state.protectedNames[item.name] then
+            item.skip, item.fixed = true, true
+            if not state.selling then item.reason = "food"
+            else item.reason = protected(item.name) and "backpack" or "same name as equipped gear" end
+        else
+            item.candidates = {}
+            for _, key in ipairs(selectors(item.name, state.selling)) do
+                if not overlapsProtectedItem(state, key) then
+                    item.candidates[#item.candidates + 1] = key
+                end
+            end
+            if #item.candidates == 0 then
+                item.skip, item.fixed = true, true
+                item.reason = state.selling and "selector overlaps protected gear" or "no selector that avoids food"
+            else
+                list[#list + 1] = item.name .. " [" .. (item.candidates[1] or "unknown") .. "]"
+            end
+        end
+    end
+    if state.preview then
+        local label = state.selling and "Carried sale candidates" or "Pickup candidates"
+        stop()
+        say(label .. " (" .. #list .. "): " .. (#list > 0 and table.concat(list, ", ") or "none"))
+    else
+        state.phase, state.deadline = "next", nil
+    end
+end
+
+local function observeRoom(state, line)
+    if line:lower():match("^it's too dark to see anything") then return stop("The room is too dark to scan.") end
+    if line:match("^%[[^%[%]]+%]$") and not line:match("^%[%d") then
+        state.roomTitle, state.text = line, ""
+        return
+    end
+    if not state.roomTitle then return end
+    if line:match("^Obvious exits:") or line:match("^Obvious paths:") or line == ">"
+        or line:match("^%[%d+%].*>$") then return plan(state) end
+    if line == "" or line:match("^%*") or line:match("^In the area ") or line:match("^In the room ") then return end
+    local text = (state.text .. " " .. line:lower()):gsub("%s+", " "):match("^%s*(.-)%s*$")
+    text = text:gsub("^.*[.!?]%s+", "")
+    local description = text:match("^(.-)%s+is here[.!]$") or text:match("^(.-)%s+are here[.!]$")
+    if description and (description:match("^an? ") or description:match("^some ")
+        or description:match("^%d+ ") or description:match("^the ") or catalog[normalize(description)]) then
+        addItems(state, description)
+    end
+    state.text = #text < 16000 and not text:match("[.!?]$") and text or ""
+end
+
+local function observeInventory(state, line)
+    if line:match("^Items equipped:$") then state.section = "equipped"; return end
+    if line:match("^Items carried:$") then state.section = "carried"; return end
+    if state.section and line:match("^Your inventory totals ") then return plan(state) end
+    if not state.section then return end
+    local label = line:match("^(.-)%s+%[[%d.]+%s+lbs?%]")
+    if not label then return end
+    local name = normalize(label)
+    if state.section == "equipped" then
+        state.protectedNames[name] = true
+    elseif name ~= "" then
+        state.items[#state.items + 1] = {name = name, next = 1}
+    end
+end
+
+local function observeResult(state, line)
+    local lower = line:lower()
+    if state.phase == "get" and lower:find("no room in your inventory", 1, true) then
+        return stop(("Inventory is full. Picked up %d."):format(state.done))
+    end
+    if lower:find("there is no shop here", 1, true) or lower:find("shop is closed", 1, true)
+        or lower:find("we don't buy things here", 1, true) then return stop(line) end
+    if lower == "you must stand up first!" or lower:find("command queue cleared", 1, true)
+        or lower:find("type-ahead queue full", 1, true) then return stop(line) end
+    if state.phase == "get" then
+        local item = lower:match("^you pick up (.+)[.!]$")
+        if item then return acknowledgeItem(state, normalize(item)) end
+        if lower:find("too heavy to lift", 1, true) or lower:match("^you can[n']?t pick .+")
+            or lower:match("^you cannot pick .+") then
+            state.target.skip, state.target.fixed = true, true
+            return cleanupSelection(state, line)
+        end
+    elseif state.phase == "sale" then
+        local sold = lower:match("the merchant hands you .- for (.+)%.$")
+        if sold then
+            local name = normalize(sold)
+            if protected(name) or state.protectedNames[name] then
+                return stop("The merchant reported a protected item. Check your inventory.")
+            end
+            local listed
+            for _, item in ipairs(state.items) do
+                if item.name == name then listed = true; break end
+            end
+            if not listed then return stop("The merchant reported an item outside the sale list. Check your inventory.") end
+            return acknowledgeItem(state, name)
+        end
+        if lower:find("sorry, not interested", 1, true) or lower:find("don't buy that", 1, true)
+            or lower:find("won't buy that", 1, true) then
+            say("Skipped " .. state.target.name .. ". The merchant won't buy it here.")
+            state.target.skip, state.target.fixed = true, true
+            return cleanupSelection(state, "merchant refused")
+        end
+    end
+    if lower:match('^i see no ".*"') or lower == "i don't see what you are referring to." then
+        cleanupSelection(state, line)
+    elseif line == ">" or line:match("^%[%d+%].*>$") then
+        if state.phase == "sale" then return stop("Sale result was not confirmed. Check your inventory.") end
+        cleanupSelection(state, "no matching reply")
+    end
+end
+
+local function tick()
+    local state = running
+    if not state then return end
+    if state.room ~= roomNumber() or state.character ~= character() then return stop("Room or character changed.") end
+    local now = getEpoch()
+    updateRoundtime(state, now)
+    if now < readyAt(state) then return end
+    if state.deadline and now >= state.deadline then
+        if state.phase == "scan" then return stop("The game did not return a complete " .. (state.selling and "inventory." or "room view.")) end
+        if state.phase == "sale" then return stop("Sale timed out. Check your inventory.") end
+        cleanupSelection(state, "no matching reply")
+    end
+    if state.phase == "scan" and state.deadline then return end
+    local command
+    if state.phase == "scan" then
+        command = state.selling and "inventory" or "look"
+    elseif state.phase == "next" then
+        local selector = selectNext(state)
+        if not selector then return end
+        state.phase = state.selling and "sale" or "get"
+        if state.selling then
+            command = (tools.haggle and "shop haggle sell " or "shop sell ") .. selector .. " confirm"
+        else
+            command = "get " .. selector
+        end
+    else
+        return
+    end
+    state.deadline = now + (state.phase == "sale" and 15 or 6)
+    notBefore = now + 0.4
+    state.sending = true
+    send(command)
+    state.sending = false
+end
+
+local function start(selling, preview)
+    if running then return status() end
+    local name, room = character(), roomNumber()
+    if not name or not room then return say("Wait for character and room data to load, then retry.") end
+    local state = { selling = selling, preview = preview, room = room, character = name,
+        phase = "scan", items = {}, protectedNames = {}, tried = {}, handlers = {}, done = 0,
+        delayUntil = 0, gmcpReadyAt = 0 }
+    running = state
+    state.trigger = tempRegexTrigger([[^(.+)$]], function()
+        if running ~= state then return end
+        local line = matches[2]:match("^[%s%c]*(.-)[%s%c]*$")
+        local delay = tonumber(line:match("^%[([%d.]+) sec%. delay%]$"))
+        if delay then
+            state.delayUntil = math.max(state.delayUntil, getEpoch() + delay + 0.25)
+            if state.deadline then state.deadline = math.max(state.deadline, state.delayUntil + 5) end
+        elseif state.phase == "scan" and state.deadline then
+            if selling then observeInventory(state, line) else observeRoom(state, line) end
+        else
+            if selling and not state.preview and (line:match("^You pick up ") or line:match("^You drop ")
+                or line:match("^You put on ") or line:match("^You remove ") or line:match("^You strap ")
+                or line:match("^You give ") or line:match("^You place .+ within ")) then
+                return stop("Inventory changed. Start a new sale when ready.")
+            end
+            if state.phase ~= "next" then observeResult(state, line) end
+        end
+    end)
+    local function register(event, handler)
+        state.handlers[#state.handlers + 1] = registerAnonymousEventHandler(event, handler)
+    end
+    register("gmcp.Room.Info", function()
+        if roomNumber() ~= state.room then stop("Room changed.") end
+    end)
+    register("gmcp.Char.Vitals", function() updateRoundtime(state, getEpoch()) end)
+    register("sysDisconnectionEvent", function() stop("Disconnected.") end)
+    register("sysDataSendRequest", function(_, command)
+        -- Another item command can change the inventory order used by the sale.
+        if state.sending or not state.selling or state.preview then return end
+        local verb = command:lower():match("^%s*(%a+)")
+        if verb == "shop" or verb == "get" or verb == "take" or verb == "drop" or verb == "put"
+            or verb == "wear" or verb == "ready" or verb == "remove" or verb == "unready" or verb == "give" then
+            stop("Another inventory command was sent. Start a new sale when ready.")
+        end
+    end)
+    state.timer = tempTimer(0.25, tick, true)
+    tick()
+end
+
+function tools.command(mode, action)
+    action = (action or ""):lower():match("^%s*(.-)%s*$")
+    local selling = mode == "sellall" or mode == "sellcarried"
+    if action == "stop" then return stop("Stopped.") end
+    if action == "status" then return status() end
+    if tools.release then
+        if action == "check" or action == "update" then return tools.release.fetch(action) end
+        if action == "rollback" then return tools.release.rollback() end
+    end
+    if selling then
+        local value = action:match("^haggle%s+(%a+)$")
+        if action == "haggle" or value == "on" or value == "off" then
+            tools.haggle = value == "on" or (not value and not tools.haggle)
+            if tools.saveHaggle then tools.saveHaggle() end
+            return say("Haggle " .. (tools.haggle and "on." or "off."))
+        end
+    end
+    if action == "" or action == "start" or action == "preview" then
+        return start(selling, action == "preview" or (action == "" and selling))
+    end
+    say("getall [start|preview|stop|status] or sellall [start|preview|stop|status|haggle [on|off]].")
+    if tools.release then say("Use check, update, or rollback with either command.") end
+end
+
+function tools.isRunning()
+    return running ~= nil
+end
+
+function tools.dispose()
+    stop()
+    if tools.release then tools.release.cancel() end
+    if tools.uninstall then killAnonymousEventHandler(tools.uninstall) end
+end
+
+if DGItemTools then DGItemTools.dispose() end
+DGItemTools = tools
+tools.uninstall = registerAnonymousEventHandler("sysUninstallPackage", function(_, name)
+    if name == "DragonGateItemTools" and DGItemTools == tools then
+        tools.dispose()
+        DGItemTools = nil
+    end
+end)
