@@ -397,8 +397,8 @@ local function observeResult(state, line)
             sharedLoot.reject(state.selling and "sale" or "pickup", state.target.name, state.word)
         end
         cleanupSelection(state, line)
-    elseif line == ">" or line:match("^%[%d+%].*>$") then
-        if state.phase == "sale" then return stop("Sale result was not confirmed. Check your inventory.") end
+    elseif state.phase == "get" and (line == ">" or line:match("^%[%d+%].*>$")) then
+        -- A prompt can arrive while a shop sale is still queued. Sales wait for the merchant or the deadline.
         cleanupSelection(state, "no matching reply")
     end
 end
