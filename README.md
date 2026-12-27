@@ -42,6 +42,8 @@ Stay present and able to respond while using Item Tools. See the [Dragon’s Gat
 
 Pickup words are shared with compatible packages in this Mudlet profile. Merchant sale words are remembered separately. Known room loot is sorted by base value after coins.
 
+Known failed words are skipped in later sessions. Capacity, weight, and merchant refusals leave the word lists alone.
+
 ## Status and updates
 
 Either command supports `status`, `help`, `check`, `update`, and `rollback`. Both update the same package. Stop any active pickup or sale before updating. The update verifies the release archive before installing it. If a verified earlier release was saved during an update, you can restore it with `rollback`.

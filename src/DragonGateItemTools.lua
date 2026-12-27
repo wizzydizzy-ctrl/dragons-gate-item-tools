@@ -58,6 +58,8 @@ local function selectors(name, selling)
     local row, words = catalog[name] or {}, wordsIn(name)
     local candidates, seen = {}, {}
     local function add(word)
+        if word and sharedLoot and sharedLoot.rejected
+            and sharedLoot.rejected(selling and "sale" or "pickup", name, word) then return end
         if word and not seen[word] and not preposition[word] and not generic[word] then
             candidates[#candidates + 1] = word
             seen[word] = true
@@ -207,6 +209,8 @@ local function selectNext(state)
             else
                 local key = item.candidates[item.next]
                 item.next = item.next + 1
+                if sharedLoot and sharedLoot.rejected
+                    and sharedLoot.rejected(state.selling and "sale" or "pickup", item.name, key) then return end
                 local number = 0
                 for _, entry in ipairs(state.items) do
                     if (" " .. entry.name .. " "):find(" " .. key .. " ", 1, true)
@@ -379,7 +383,13 @@ local function observeResult(state, line)
             return cleanupSelection(state, "merchant refused")
         end
     end
-    if lower:match('^i see no ".*"') or lower == "i don't see what you are referring to." then
+    local missing = lower:match('^i see no "([^"]+)"')
+    if missing or lower == "i don't see what you are referring to." then
+        local word = missing and missing:gsub("^%d+%s+", "") or nil
+        if sharedLoot and sharedLoot.reject and state.target and state.word and not state.interleaved
+            and (not missing or word == state.word) then
+            sharedLoot.reject(state.selling and "sale" or "pickup", state.target.name, state.word)
+        end
         cleanupSelection(state, line)
     elseif line == ">" or line:match("^%[%d+%].*>$") then
         if state.phase == "sale" then return stop("Sale result was not confirmed. Check your inventory.") end

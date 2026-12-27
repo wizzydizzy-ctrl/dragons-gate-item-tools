@@ -146,7 +146,7 @@ if lfs.attributes(localValues, "mode") == "file" then
     local ok, rows = pcall(dofile, localValues)
     if ok and type(rows) == "table" then lootValues = rows end
 end
-DGSharedLootWords = DGSharedLootWords or config.sharedLoot()
+if not (DGSharedLootWords and DGSharedLootWords.rejected) then DGSharedLootWords = config.sharedLoot() end
 config.engine(catalog, config.version, DGSharedLootWords, lootValues)
 local tools = DGItemTools
 local settings = readJSON("settings.json")
