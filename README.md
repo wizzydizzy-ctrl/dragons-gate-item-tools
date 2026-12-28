@@ -6,7 +6,7 @@ Pick up visible room loot with `getall` and sell eligible carried items with `se
 
 - Mudlet 5.0 or later and a logged-in Dragon’s Gate profile with GMCP character and room data.
 - Enough carrying space for `getall`. Stand where you can see the room.
-- An open shop that buys items for `sellall start`. Preview the sale before you start and keep items you want to retain in your backpack.
+- An open shop that buys items for `sellall`. Use `sellall preview` to review the sale before you start and keep items you want to retain in your backpack.
 
 ## Install or upgrade in Mudlet
 
@@ -20,23 +20,26 @@ lua installPackage("https://github.com/wizzydizzy-ctrl/dragons-gate-item-tools/r
 
 ```text
 getall
+getall status
 getall preview
 getall stop
 ```
 
-`getall` looks at the room and picks up items it can identify, including coins. It skips recognized food and drinks, leaves containers closed, and stops if your inventory is full or you leave the room. `getall preview` lists candidates without picking them up.
+`getall` starts or stops pickup. It looks at the room and picks up items it can identify, including coins. It skips recognized food and drinks, leaves containers closed, and stops if your inventory is full or you leave the room. `getall preview` lists candidates without picking them up.
 
 ## Sell carried items
 
 ```text
 sellall
+sellall status
+sellall preview
 sellall start
 sellall haggle on
 sellall haggle off
 sellall stop
 ```
 
-`sellall` previews the carried items eligible for sale. `sellall start` scans your inventory and sells the listed items the shop accepts. Broken items, equipped gear, backpacks, and their contents are protected. Haggle mode is on by default and your choice is saved in the profile. Items refused by the shop are skipped. A room change or another inventory command stops the sale.
+`sellall` starts or stops selling. Use `sellall preview` to see which carried items are eligible. Starting scans your inventory and sells eligible items the shop accepts. Broken items, equipped gear, backpacks, and their contents are protected. Haggle mode is on by default and your choice is saved in the profile. Items refused by the shop are skipped. A room change or another inventory command stops the sale.
 
 Stay present and able to respond while using Item Tools. See the [Dragon’s Gate Rules of Conduct](https://dragons-gate.com/legal/rules/).
 

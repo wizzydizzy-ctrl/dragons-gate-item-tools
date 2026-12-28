@@ -1,5 +1,6 @@
 -- getall [start|preview|stop|status|help|check|update|rollback]
--- sellall adds haggle [on|off]. Typing sellall alone previews the sale.
+-- The bare command toggles pickup or sale. Use sellall preview to review eligible items.
+-- sellall adds haggle [on|off].
 -- A trigger can call expandAlias("getall") or expandAlias("sellall start").
 -- Room pickup leaves food on the ground.
 -- Sales are limited to the initial carried inventory. Backpacks, equipped gear, and broken items are protected.
@@ -123,13 +124,15 @@ local function readyAt(state)
     return math.max(notBefore, state.delayUntil, state.gmcpReadyAt)
 end
 
-local function status()
-    local text = "Idle."
-    if running then
+local function status(selling)
+    local text = selling and "Selling stopped." or "Pickup stopped."
+    if running and running.selling == selling then
         local state, now = running, getEpoch()
         updateRoundtime(state, now)
         local remaining = math.ceil(readyAt(state) - now)
-        text = (state.selling and "Selling" or "Picking up") .. ". Completed " .. state.done .. "."
+        local activity = state.selling and "Selling" or "Picking up"
+        if state.preview then activity = state.selling and "Previewing sales" or "Previewing pickups" end
+        text = activity .. ". Completed " .. state.done .. "."
         if remaining > 0 then
             text = text .. (" Next command in %ds."):format(remaining)
         elseif state.target then
@@ -439,7 +442,11 @@ local function tick()
 end
 
 local function start(selling, preview)
-    if running then return status() end
+    if running then
+        if running.selling == selling then return status(selling) end
+        return say(running.selling and "SellAll is active. Use sellall stop first."
+            or "GetAll is active. Use getall stop first.")
+    end
     local name, room = character(), roomNumber()
     if not name or not room then return say("Wait for character and room data to load, then retry.") end
     local state = { selling = selling, preview = preview, room = room, character = name,
@@ -496,8 +503,12 @@ end
 function tools.command(mode, action)
     action = (action or ""):lower():match("^%s*(.-)%s*$")
     local selling = mode == "sellall" or mode == "sellcarried"
-    if action == "stop" then return stop("Stopped.") end
-    if action == "status" then return status() end
+    if action == "" then action = running and running.selling == selling and "stop" or "start" end
+    if action == "stop" then
+        if running and running.selling == selling then return stop("Stopped.") end
+        return status(selling)
+    end
+    if action == "status" then return status(selling) end
     if tools.release then
         if action == "check" or action == "update" then return tools.release.fetch(action) end
         if action == "rollback" then return tools.release.rollback() end
@@ -510,10 +521,11 @@ function tools.command(mode, action)
             return say("Haggle " .. (tools.haggle and "on." or "off."))
         end
     end
-    if action == "" or action == "start" or action == "preview" then
-        return start(selling, action == "preview" or (action == "" and selling))
+    if action == "start" or action == "preview" then
+        return start(selling, action == "preview")
     end
-    say("getall [start|preview|stop|status] or sellall [start|preview|stop|status|haggle [on|off]].")
+    say("Type getall or sellall to start or stop. Use status to check progress, or preview to review items."
+        .. " SellAll also supports haggle [on|off].")
     if tools.release then say("Use check, update, or rollback with either command.") end
 end
 
