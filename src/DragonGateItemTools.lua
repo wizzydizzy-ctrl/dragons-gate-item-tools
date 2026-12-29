@@ -62,9 +62,11 @@ local function selectors(name, selling, includeRejected)
     if coins(name) then return { "coin" } end
     local row, words = catalog[name] or {}, wordsIn(name)
     local candidates, seen = {}, {}
+    local rejected = selling and row.shopMisses or (not selling and row.groundMisses)
     local function add(word)
-        if word and not includeRejected and sharedLoot and sharedLoot.rejected
-            and sharedLoot.rejected(selling and "sale" or "pickup", name, word) then return end
+        if word and not includeRejected and ((rejected and rejected[word])
+            or (sharedLoot and sharedLoot.rejected
+            and sharedLoot.rejected(selling and "sale" or "pickup", name, word))) then return end
         if word and not seen[word] and not preposition[word] and not generic[word] then
             candidates[#candidates + 1] = word
             seen[word] = true
@@ -220,9 +222,12 @@ local function selectNext(state)
                     and sharedLoot.rejected(state.selling and "sale" or "pickup", item.name, key) then return end
                 local number = 0
                 for _, entry in ipairs(state.items) do
-                    if (" " .. entry.name .. " "):find(" " .. key .. " ", 1, true)
-                        or (key == "coin" and coins(entry.name))
-                        or (entry.candidates and entry.candidates[1] == key) or entry == item then
+                    local row = catalog[entry.name] or {}
+                    local rejected = state.selling and row.shopMisses or (not state.selling and row.groundMisses)
+                    local matchesWord = (" " .. entry.name .. " "):find(" " .. key .. " ", 1, true)
+                    if entry == item or (key == "coin" and coins(entry.name))
+                        or (entry.candidates and entry.candidates[1] == key)
+                        or (matchesWord and (state.selling or not (rejected and rejected[key]))) then
                         number = number + 1
                     end
                     if entry == item then break end
@@ -393,6 +398,8 @@ local function observeResult(state, line)
         end
     end
     local missing = lower:match('^i see no "([^"]+)"')
+        or lower:match('^you have no "([^"]+)" in your inventory!')
+        or lower:match([[^you don't have "([^"]+)" in your inventory!]])
     if missing or lower == "i don't see what you are referring to." then
         local word = missing and missing:gsub("^%d+%s+", "") or nil
         if sharedLoot and sharedLoot.reject and state.target and state.word and not state.interleaved
