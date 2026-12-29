@@ -147,7 +147,7 @@ if lfs.attributes(localValues, "mode") == "file" then
     if ok and type(rows) == "table" then lootValues = rows end
 end
 if not (DGSharedLootWords and DGSharedLootWords.rejected) then DGSharedLootWords = config.sharedLoot() end
-config.engine(catalog, config.version, DGSharedLootWords, lootValues)
+config.engine(catalog, config.version, DGSharedLootWords, lootValues, config.statusBox)
 local tools = DGItemTools
 local settings = readJSON("settings.json")
 if type(settings.haggle) == "boolean" then tools.haggle = settings.haggle end

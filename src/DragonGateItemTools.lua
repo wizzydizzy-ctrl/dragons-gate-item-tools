@@ -4,7 +4,7 @@
 -- A trigger can call expandAlias("getall") or expandAlias("sellall start").
 -- Room pickup leaves food on the ground.
 -- Sales are limited to the initial carried inventory. Backpacks, equipped gear, and broken items are protected.
-local catalog, version, sharedLoot, lootValues = ...
+local catalog, version, sharedLoot, lootValues, statusBox = ...
 if not catalog then
     local directory = assert(debug.getinfo(1, "S").source:match("^@(.*/)"))
     catalog = assert(loadfile(directory .. "DragonGateItemSelectors.lua"))()
@@ -131,6 +131,28 @@ local function readyAt(state)
 end
 
 local function status(selling)
+    if statusBox then
+        local state = running and running.selling == selling and running
+        local rows = { { "Session", state and "RUNNING" or "STOPPED", state and "green" or "red" } }
+        if state then
+            local now = getEpoch()
+            updateRoundtime(state, now)
+            local remaining = math.ceil(readyAt(state) - now)
+            local activity = state.preview and "Preview" or selling and "Selling" or "Picking up"
+            rows[#rows + 1] = { "Activity", activity }
+            rows[#rows + 1] = { "Completed", state.done }
+            if remaining > 0 then
+                rows[#rows + 1] = { "Next command", ("%d seconds"):format(remaining), "yellow" }
+            elseif state.target then
+                rows[#rows + 1] = { "Current item", state.target.name }
+            elseif state.phase == "scan" or state.phase == "count" then
+                local report = (selling or state.phase == "count") and "Inventory" or "Room view"
+                rows[#rows + 1] = { "Waiting for", report, "yellow" }
+            end
+        end
+        if selling then rows[#rows + 1] = { "Haggle", tools.haggle } end
+        return statusBox(selling and "SellAll" or "GetAll", tools.version, rows)
+    end
     local text = selling and "Selling stopped." or "Pickup stopped."
     if running and running.selling == selling then
         local state, now = running, getEpoch()
