@@ -25,7 +25,7 @@ getall preview
 getall stop
 ```
 
-`getall` starts or stops pickup. It looks at the room and picks up items it can identify, including coins. It skips recognized food and drinks, leaves containers closed, and stops if your inventory is full or you leave the room. `getall preview` lists candidates without picking them up.
+`getall` starts or stops pickup. It looks at the room and picks up items it can identify, including coins. It skips recognized food and drinks, leaves containers closed, and counts equipped and carried items and leaves one of the 25 slots free. It stops if you leave the room. `getall preview` lists candidates without picking them up.
 
 ## Sell carried items
 

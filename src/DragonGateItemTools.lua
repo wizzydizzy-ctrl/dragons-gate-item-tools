@@ -143,8 +143,8 @@ local function status(selling)
             text = text .. (" Next command in %ds."):format(remaining)
         elseif state.target then
             text = text .. " Current item: " .. state.target.name .. "."
-        elseif state.phase == "scan" then
-            text = text .. (state.selling and " Reading inventory." or " Reading the room.")
+        elseif state.phase == "scan" or state.phase == "count" then
+            text = text .. ((state.selling or state.phase == "count") and " Reading inventory." or " Reading the room.")
         end
     end
     say("v" .. tools.version .. ". " .. text .. " Haggle " .. (tools.haggle and "on." or "off."))
@@ -199,6 +199,7 @@ local function acknowledgeItem(state, name)
     if sharedLoot and state.target and state.target.name == name and state.word and not state.interleaved then
         sharedLoot.remember(state.selling and "sale" or "pickup", name, state.word)
     end
+    if not state.selling and not coins(name) then state.inventoryCount = state.inventoryCount + 1 end
     if removeItem(state, name) then state.done = state.done + 1 end
     -- Successful removals can change every selector's ordinal.
     state.tried = {}
@@ -216,7 +217,9 @@ end
 local function selectNext(state)
     for _, item in ipairs(state.pickOrder or state.items) do
         if not item.skip then
-            if #item.candidates == 0 or item.next > #item.candidates then
+            if not state.selling and state.inventoryCount >= 24 and not coins(item.name) then
+                item.skip, item.fixed, item.reason = true, true, "one inventory slot reserved"
+            elseif #item.candidates == 0 or item.next > #item.candidates then
                 item.skip = true
                 item.reason = item.reason or (state.selling and "no safe or accepted selector" or "no accepted selector")
             else
@@ -365,13 +368,23 @@ local function observeRoom(state, line)
 end
 
 local function observeInventory(state, line)
-    if line:match("^Items equipped:$") then state.section = "equipped"; return end
+    if line:match("^Items equipped:$") then state.section, state.sawEquipped = "equipped", true; return end
     if line:match("^Items carried:$") then state.section = "carried"; return end
-    if state.section and line:match("^Your inventory totals ") then return plan(state) end
+    if state.section and line:match("^Your inventory totals ") then
+        if state.selling then return plan(state) end
+        if state.sawEquipped and state.section == "carried" then
+            state.phase, state.deadline, state.section = "scan", nil, nil
+        end
+        return
+    end
     if not state.section then return end
     local label = line:match("^(.-)%s+%[[%d.]+%s+lbs?%]")
     if not label then return end
     local name = normalize(label)
+    if not state.selling then
+        state.inventoryCount = state.inventoryCount + (tonumber(label:match("^(%d+)%s+")) or 1)
+        return
+    end
     if state.section == "equipped" then
         if broken(line) or protected(name) then state.protectedNames[name] = true end
         state.equipped[#state.equipped + 1] = name
@@ -445,14 +458,16 @@ local function tick()
     updateRoundtime(state, now)
     if now < readyAt(state) then return end
     if state.deadline and now >= state.deadline then
-        if state.phase == "scan" then return stop("The game did not return a complete " .. (state.selling and "inventory." or "room view.")) end
+        if state.phase == "scan" or state.phase == "count" then
+            return stop("The game did not return a complete " .. ((state.selling or state.phase == "count") and "inventory." or "room view."))
+        end
         if state.phase == "sale" then return stop("Sale timed out. Check your inventory.") end
         cleanupSelection(state, "no matching reply")
     end
-    if state.phase == "scan" and state.deadline then return end
+    if (state.phase == "scan" or state.phase == "count") and state.deadline then return end
     local command
-    if state.phase == "scan" then
-        command = state.selling and "inventory" or "look"
+    if state.phase == "scan" or state.phase == "count" then
+        command = (state.selling or state.phase == "count") and "inventory" or "look"
     elseif state.phase == "next" then
         local selector = selectNext(state)
         if not selector then return end
@@ -481,7 +496,8 @@ local function start(selling, preview)
     local name, room = character(), roomNumber()
     if not name or not room then return say("Wait for character and room data to load, then retry.") end
     local state = { selling = selling, preview = preview, room = room, character = name,
-        phase = "scan", items = {}, protectedNames = {}, equipped = {}, equippedOffsets = {},
+        phase = (selling or preview) and "scan" or "count", inventoryCount = 0,
+        items = {}, protectedNames = {}, equipped = {}, equippedOffsets = {},
         tried = {}, handlers = {}, done = 0,
         delayUntil = 0, gmcpReadyAt = 0 }
     running = state
@@ -495,8 +511,8 @@ local function start(selling, preview)
         if delay then
             state.delayUntil = math.max(state.delayUntil, getEpoch() + delay + 0.25)
             if state.deadline then state.deadline = math.max(state.deadline, state.delayUntil + 5) end
-        elseif state.phase == "scan" and state.deadline then
-            if selling then observeInventory(state, line) else observeRoom(state, line) end
+        elseif (state.phase == "scan" or state.phase == "count") and state.deadline then
+            if selling or state.phase == "count" then observeInventory(state, line) else observeRoom(state, line) end
         else
             if selling and not state.preview and (line:match("^You pick up ") or line:match("^You drop ")
                 or line:match("^You put on ") or line:match("^You remove ") or line:match("^You strap ")
@@ -518,14 +534,10 @@ local function start(selling, preview)
         -- Another item command can change the inventory order used by the sale.
         if state.sending or state.preview then return end
         local verb = command:lower():match("^%s*(%a+)")
-        if not state.selling then
-            if state.phase == "get" and (verb == "get" or verb == "take") then state.interleaved = true end
-            return
-        end
         if verb == "shop" or verb == "get" or verb == "take" or verb == "drop" or verb == "put"
             or verb == "wear" or verb == "ready" or verb == "remove" or verb == "unready" or verb == "give"
             or verb == "break" or verb == "throw" then
-            stop("Another inventory command was sent. Start a new sale when ready.")
+            stop("Another inventory command was sent. Start a new " .. (state.selling and "sale" or "pickup") .. " when ready.")
         end
     end)
     state.timer = tempTimer(0.25, tick, true)
