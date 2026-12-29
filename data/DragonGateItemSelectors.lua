@@ -297,7 +297,7 @@ return {
     ["simple wooden spear"] = { ground = { "spear" }, container = { "spear" }, drop = { "spear" } },
     ["slender doeskin bag"] = { ground = { "bag" } },
     ["slice of plum pie"] = { food = true },
-    ["slick hardened snakeskin helm"] = { ground = { "helm" } },
+    ["slick hardened snakeskin helm"] = { ground = { "helm" }, shop = { "helm" }, shopMisses = { slick = true, hardened = true, snakeskin = true }, dropMisses = { slick = true, hardened = true, snakeskin = true } },
     ["slightly burnt cotton pot holders"] = { ground = { "pot" }, shop = { "pot" }, drop = { "pot" } },
     ["slimy gold box"] = { ground = { "box" }, shop = { "box" } },
     ["slimy insect carcass"] = { food = true },

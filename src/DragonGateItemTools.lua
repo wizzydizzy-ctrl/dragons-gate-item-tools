@@ -224,7 +224,7 @@ local function selectNext(state)
                 item.next = item.next + 1
                 if sharedLoot and sharedLoot.rejected
                     and sharedLoot.rejected(state.selling and "sale" or "pickup", item.name, key) then return end
-                local number = 0
+                local number = state.selling and (state.equippedOffsets[key] or 0) or 0
                 for _, entry in ipairs(state.items) do
                     local row = catalog[entry.name] or {}
                     local rejected = state.selling and row.shopMisses or (not state.selling and row.groundMisses)
@@ -264,18 +264,34 @@ local function addItems(state, text)
     end
 end
 
-local function overlapsProtectedItem(state, key)
-    for name in pairs(state.protectedNames) do
-        -- The game can also treat a whole word as an abbreviation for another item.
-        for _, word in ipairs(wordsIn(name)) do
-            if word:sub(1, #key) == key then return true end
-        end
-        local base = name:gsub("^broken%s+", ""):gsub("%s+%(broken%)$", "")
-        for _, selector in ipairs(selectors(base, state.selling, true)) do
-            if selector:sub(1, #key) == key then return true end
-        end
+local function matchesSelector(name, key, selling)
+    -- The game can also treat a whole word as an abbreviation for another item.
+    for _, word in ipairs(wordsIn(name)) do
+        if word:sub(1, #key) == key then return true end
+    end
+    local base = name:gsub("^broken%s+", ""):gsub("%s+%(broken%)$", "")
+    for _, selector in ipairs(selectors(base, selling, true)) do
+        if selector:sub(1, #key) == key then return true end
     end
     return false
+end
+
+local function safeSelector(state, key)
+    for name in pairs(state.protectedNames) do
+        if matchesSelector(name, key, state.selling) then return false end
+    end
+    if not state.selling or state.equippedOffsets[key] ~= nil then return true end
+
+    local offset = 0
+    for _, name in ipairs(state.equipped) do
+        if matchesSelector(name, key, true) then
+            -- Only skip equipped matches with a whole matching word.
+            if not (" " .. name .. " "):find(" " .. key .. " ", 1, true) then return false end
+            offset = offset + 1
+        end
+    end
+    state.equippedOffsets[key] = offset
+    return true
 end
 
 local function plan(state)
@@ -294,7 +310,7 @@ local function plan(state)
         else
             item.candidates = {}
             for _, key in ipairs(selectors(item.name, state.selling)) do
-                if not overlapsProtectedItem(state, key) then
+                if safeSelector(state, key) then
                     item.candidates[#item.candidates + 1] = key
                 end
             end
@@ -357,7 +373,8 @@ local function observeInventory(state, line)
     if not label then return end
     local name = normalize(label)
     if state.section == "equipped" then
-        state.protectedNames[name] = true
+        if broken(line) or protected(name) then state.protectedNames[name] = true end
+        state.equipped[#state.equipped + 1] = name
     elseif name ~= "" then
         state.items[#state.items + 1] = {name = name, next = 1, broken = broken(line)}
     end
@@ -393,6 +410,9 @@ local function observeResult(state, line)
             end
             if not listed then return stop("The merchant reported an item outside the sale list. Check your inventory.") end
             return acknowledgeItem(state, name)
+        end
+        if lower == "you need to unready that item so i can look at it." then
+            return cleanupSelection(state, "merchant selected readied gear")
         end
         if lower:find("sorry, not interested", 1, true) or lower:find("don't buy that", 1, true)
             or lower:find("won't buy that", 1, true) then
@@ -461,7 +481,8 @@ local function start(selling, preview)
     local name, room = character(), roomNumber()
     if not name or not room then return say("Wait for character and room data to load, then retry.") end
     local state = { selling = selling, preview = preview, room = room, character = name,
-        phase = "scan", items = {}, protectedNames = {}, tried = {}, handlers = {}, done = 0,
+        phase = "scan", items = {}, protectedNames = {}, equipped = {}, equippedOffsets = {},
+        tried = {}, handlers = {}, done = 0,
         delayUntil = 0, gmcpReadyAt = 0 }
     running = state
     state.trigger = tempRegexTrigger([[^(.+)$]], function()
