@@ -92,7 +92,11 @@ local function selectors(name, selling, includeRejected)
         local learned = (selling and sharedLoot.sale or sharedLoot.pickup)[name]
         if type(learned) == "string" and learned:match("^[a-z][a-z0-9'-]+$") then add(learned) end
     end
-    if selling then addEvidence(row.shop) end
+    if selling then
+        addEvidence(row.shop)
+    else
+        for _, word in ipairs(row.groundExact or {}) do add(word) end
+    end
     addEvidence(row.ground)
     addEvidence(row.container)
     if not selling then addEvidence(row.shop) end
