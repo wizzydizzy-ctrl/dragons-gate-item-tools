@@ -58,14 +58,15 @@ local function food(name)
         or name:match("%f[%a]canteens?$") or name:match("%f[%a]potions?$")
 end
 
-local function selectors(name, selling, includeRejected)
+local function selectors(name, selling, includeRejected, unpacking)
     if coins(name) then return { "coin" } end
     local row, words = catalog[name] or {}, wordsIn(name)
     local candidates, seen = {}, {}
-    local rejected = selling and row.shopMisses or (not selling and row.groundMisses)
+    local rejected = selling and row.shopMisses or (not selling and not unpacking and row.groundMisses)
     local function add(word)
+        local recheck = selling and row.shopRecheck and row.shopRecheck[word]
         if word and not includeRejected and ((rejected and rejected[word])
-            or (sharedLoot and sharedLoot.rejected
+            or (not recheck and not unpacking and sharedLoot and sharedLoot.rejected
             and sharedLoot.rejected(selling and "sale" or "pickup", name, word))) then return end
         if word and not seen[word] and not preposition[word] and not generic[word] then
             candidates[#candidates + 1] = word
@@ -88,7 +89,7 @@ local function selectors(name, selling, includeRejected)
             end
         end
     end
-    if sharedLoot then
+    if sharedLoot and not unpacking then
         local learned = (selling and sharedLoot.sale or sharedLoot.pickup)[name]
         if type(learned) == "string" and learned:match("^[a-z][a-z0-9'-]+$") then add(learned) end
     end
@@ -98,6 +99,9 @@ local function selectors(name, selling, includeRejected)
         for _, exact in ipairs(row.shopExact or {}) do
             if exact:match("^[a-z][a-z0-9'-]+$") then add(exact) end
         end
+    elseif unpacking then
+        for _, word in ipairs(row.containerExact or {}) do add(word) end
+        addEvidence(row.container)
     else
         for _, word in ipairs(row.groundExact or {}) do add(word) end
     end
@@ -253,7 +257,9 @@ local function selectNext(state)
             else
                 local key = item.candidates[item.next]
                 item.next = item.next + 1
-                if sharedLoot and sharedLoot.rejected
+                local row = catalog[item.name]
+                local recheck = state.selling and row and row.shopRecheck and row.shopRecheck[key]
+                if not recheck and sharedLoot and sharedLoot.rejected
                     and sharedLoot.rejected(state.selling and "sale" or "pickup", item.name, key) then return end
                 local number = state.selling and (state.equippedOffsets[key] or 0) or 0
                 for _, entry in ipairs(state.items) do
@@ -295,13 +301,13 @@ local function addItems(state, text)
     end
 end
 
-local function matchesSelector(name, key, selling)
+local function matchesSelector(name, key, selling, unpacking)
     -- The game can also treat a whole word as an abbreviation for another item.
     for _, word in ipairs(wordsIn(name)) do
         if word:sub(1, #key) == key then return true end
     end
     local base = name:gsub("^broken%s+", ""):gsub("%s+%(broken%)$", "")
-    for _, selector in ipairs(selectors(base, selling, true)) do
+    for _, selector in ipairs(selectors(base, selling, true, unpacking)) do
         if selector:sub(1, #key) == key then return true end
     end
     return false
@@ -632,6 +638,7 @@ local sellhunt = makeSellHunt and makeSellHunt({
     game = game,
     say = say, normalize = normalize, broken = broken, protected = protected, coins = coins,
     selectors = selectors, matchesSelector = matchesSelector, ordinal = ordinal, sharedLoot = sharedLoot,
+    unpackSelectors = function(name) return selectors(name, false, false, true) end,
     character = character, roomNumber = roomNumber, updateRoundtime = updateRoundtime,
     statusBox = statusBox, version = tools.version,
     busy = function() return running ~= nil or activeCombat() end,

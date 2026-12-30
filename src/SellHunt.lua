@@ -36,11 +36,11 @@ local function sameLootItem(a, b)
     return a == b or (api.coins(a) and api.coins(b) and a:gsub("s$", "") == b:gsub("s$", ""))
 end
 
-local function select(rows, target, words, selling, allowEquippedOffset, uniqueCarried)
+local function select(rows, target, words, selling, allowEquippedOffset, uniqueCarried, unpacking)
     for _, word in ipairs(words) do
         local count, safe, targetCount = 0, true
         for _, row in ipairs(rows) do
-            if row == target or api.matchesSelector(row.name, word, selling) then
+            if row == target or api.matchesSelector(row.name, word, selling, unpacking) then
                 if api.protected(row.name) or row.broken or (row.equipped and not allowEquippedOffset)
                     or (uniqueCarried and not row.equipped and row ~= target) then
                     safe = false
@@ -261,8 +261,8 @@ onContents = function(rows)
         for _, item in ipairs(rows) do
             if not item.broken and not api.protected(item.name) and not current.refused[item.name]
                 and (current.count < 25 or api.coins(item.name)) then
-                local words = container(item) and { containerWord(item.name) } or api.selectors(item.name, false)
-                local selector = select(rows, item, words, false, false)
+                local words = container(item) and { containerWord(item.name) } or api.unpackSelectors(item.name)
+                local selector = select(rows, item, words, false, false, false, true)
                 if selector and (not current.extraction or container(current.extraction.item) and not container(item)) then
                     current.extraction = { bag = current.bag, bagSelector = current.bagSelector, item = item, selector = selector }
                 end
@@ -462,7 +462,14 @@ local function observe(line)
             local name, word = current.item.name, current.saleWord
             current.saleMisses[name] = current.saleMisses[name] or {}
             current.saleMisses[name][word] = true
-            if api.sharedLoot and api.sharedLoot.reject then api.sharedLoot.reject("sale", name, word) end
+            if current.saleSelector ~= word and not container(current.item) then
+                -- A numbered miss can be caused by inventory order. Check the bare word.
+                current.bareSelector = word
+                return advance("inspect bare sale")
+            end
+            if current.saleSelector == word and api.sharedLoot and api.sharedLoot.reject then
+                api.sharedLoot.reject("sale", name, word)
+            end
             if prepareSale(current.item) then return end
         end
         if absent or lower:find("sorry, not interested", 1, true) or lower:find("don't buy that", 1, true)
@@ -473,6 +480,31 @@ local function observe(line)
             current.unpacked = nil
             return advance("scan")
         end
+    elseif current.phase == "bare sale" then
+        local label = lower:match("^it looks like (.+)%.$")
+        if not label and not absent then return end
+        local name = current.item.name
+        if label and api.normalize(label) == name and not api.broken(label) and not api.protected(name) then
+            local matches = 0
+            for _, row in ipairs(current.rows) do
+                if row.name == name and not row.equipped and not row.broken then
+                    matches = matches + row.quantity
+                elseif row.name == name then
+                    matches = 2
+                    break
+                end
+            end
+            if matches == 1 then
+                current.saleSelector, current.bareSelector = current.saleWord, nil
+                return advance("sell")
+            end
+        end
+        current.bareSelector = nil
+        if prepareSale(current.item) then return end
+        current.refused[current.saleKey], current.blocked = true, true
+        current.left[name], current.unpacked = true, nil
+        say("Left " .. name .. ". Could not confirm a safe selector.")
+        return advance("scan")
     end
 end
 
@@ -499,6 +531,7 @@ local function tick()
     elseif current.phase == "next bag" then return inspectNext()
     elseif current.phase == "inspect ready" then return issue("inspect", "look in " .. current.bagSelector)
     elseif current.phase == "verify empty" then return issue("verify", "look in " .. current.bagSelector)
+    elseif current.phase == "inspect bare sale" then return issue("bare sale", "look at " .. current.bareSelector)
     elseif current.phase == "sell" then return issue("sale", "shop haggle sell " .. current.saleSelector .. " confirm") end
 end
 
@@ -555,10 +588,12 @@ function sellhunt.command(action)
         local looking = verb == "l" or verb == "look" or verb == "examine"
         local hudRead = refresh and refresh.sending == text
         if looking or hudRead or readOnlyReports[verb] then
-            if current.deadline and looking and (current.phase == "inspect" or current.phase == "verify") then
+            if current.deadline and looking and (current.phase == "inspect" or current.phase == "verify"
+                or current.phase == "bare sale") then
                 -- Ignore the two overlapping views and ask again after their output drains.
                 current.contents, current.drainViewUntil = nil, getEpoch() + 1
-                advance(current.phase == "verify" and "verify empty" or "inspect ready")
+                local nextPhase = {verify = "verify empty", inspect = "inspect ready", ["bare sale"] = "inspect bare sale"}
+                advance(nextPhase[current.phase])
             end
             return
         end
