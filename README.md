@@ -55,6 +55,7 @@ Known failed words are skipped in later sessions. Capacity, weight, and merchant
 sellhunt
 sellhunt preview
 sellhunt status
+sellhunt reset
 sellhunt stop
 ```
 
@@ -63,6 +64,8 @@ Stop TheHunt and go to a shop that buys loot. `sellhunt` reads your carried cont
 SellHunt tries another safe keyword when the game cannot find the item, and saves sale keywords after a merchant confirms them. It refreshes inventory after unpacking a nested container if the move can change a numbered selector.
 
 When the run ends, the SellHunt summary shows merchant proceeds, items and containers sold, elapsed time, and known items left behind. Coins unpacked from bags are reported separately from sales.
+
+`sellhunt` toggles the session. `sellhunt reset` starts a fresh inventory scan once any in-progress sale or container action has been confirmed. SellHunt reports when there are no eligible loot containers in your carried inventory.
 
 ## Status and updates
 

@@ -712,12 +712,16 @@ function tools.command(mode, action)
     local selling = mode == "sellall" or mode == "sellcarried"
     if abbreviate then
         local problem
-        action, problem = abbreviate(action, selling and (itemCommands .. " haggle/haggling") or itemCommands, saleArguments)
+        local commands = itemCommands
+        if selling then commands = commands .. " haggle/haggling"
+        elseif mode == "sellhunt" then commands = commands .. " reset/restart/new" end
+        action, problem = abbreviate(action, commands, saleArguments)
         if problem then return say(problem) end
     else
         action = (action or ""):lower():match("^%s*(.-)%s*$")
     end
     if mode == "sellhunt" and sellhunt then
+        if action == "restart" or action == "new" then action = "reset" end
         if tools.release then
             if action == "check" or action == "update" then return tools.release.fetch(action) end
             if action == "rollback" then return tools.release.rollback() end

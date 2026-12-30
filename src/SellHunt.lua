@@ -146,7 +146,7 @@ local function issue(phase, command)
 end
 
 local function inspectAgain()
-    state.nextBag, state.extraction = 1, nil
+    state.nextBag, state.extraction, state.unpacked = 1, nil, nil
     advance("next bag")
 end
 
@@ -212,6 +212,9 @@ local function inspectNext()
     for index = current.nextBag, #current.rows do
         current.nextBag = index + 1
         if inspectBag(current.rows[index]) then return end
+    end
+    if current.noLootContainers and current.sold == 0 and current.bags == 0 and not current.coinsRecovered then
+        return stop("No carried loot containers. Bring a loot bag, sack, or pouch to the shop.", true)
     end
     if current.preview then
         return stop("Preview complete. Closed containers were left closed.")
@@ -310,6 +313,7 @@ local function confirmedExtraction(receipt)
     local item = { name = target.name, quantity = 1 }
     current.rows[#current.rows + 1] = item
     current.count = current.count + 1
+    current.unpacked = true
     current.saleKey = item.name
     if prepareSale(item, true) then return end
     -- Extraction can reorder matching inventory entries. Scan before using a numbered selector.
@@ -322,6 +326,13 @@ local function observeInventory(line, lower)
     if lower == "items equipped:" then current.section, current.sawEquipped = "equipped", true; return end
     if lower == "items carried:" then current.section = "carried"; return end
     if lower:match("^your inventory totals ") and current.section == "carried" and current.sawEquipped then
+        current.noLootContainers = true
+        for _, row in ipairs(current.rows) do
+            if not row.equipped and not row.broken and container(row) then
+                current.noLootContainers = false
+                break
+            end
+        end
         for name in pairs(current.contentsByBag) do
             if not uniqueBag(name) then current.contentsByBag[name] = nil end
         end
@@ -335,6 +346,7 @@ local function observeInventory(line, lower)
             current.saleKey = item.name
             current.retrieved = nil
             if prepareSale(chosen) then return end
+            current.unpacked = nil
             current.refused[item.name], current.blocked = true, true
             current.left[item.name] = true
             say("Left " .. item.name .. " in inventory. No safe sale selector.")
@@ -458,6 +470,7 @@ local function observe(line)
             say("Left " .. current.item.name .. ". " .. line)
             current.refused[current.saleKey], current.blocked = true, true
             current.left[current.item.name] = true
+            current.unpacked = nil
             return advance("scan")
         end
     end
@@ -476,6 +489,10 @@ local function tick()
     end
     local refresh = hudRefresh()
     if refresh and (refresh.active or (refresh.pack and refresh.pack.request)) then return end
+    if current.restart and not current.unpacked then
+        stop("Restarting with a fresh inventory scan.")
+        return sellhunt.command("start")
+    end
     if current.phase == "scan" then
         current.rows, current.section, current.sawEquipped, current.count, current.nextBag, current.extraction = {}, nil, nil, 0, 1, nil
         return issue("inventory", "inventory")
@@ -490,13 +507,20 @@ sellhunt.stop = stop
 
 function sellhunt.command(action)
     if action == "" then action = state and "stop" or "start" end
+    if action == "reset" then
+        if state then
+            state.restart = true
+            return say("Will start a fresh run once the current action is settled.")
+        end
+        action = "start"
+    end
     if action == "stop" then
         if state then return stop("Stopped.") end
         return say("Stopped.")
     elseif action == "status" then
         return say(state and ("%s. Sold %d item(s) and %d container(s)."):format(state.phase, state.sold, state.bags) or "Stopped.")
     elseif action ~= "start" and action ~= "preview" then
-        return say("Use sellhunt start, stop, status, or preview. Start at a shop that buys loot.")
+        return say("Use sellhunt start, stop, reset, status, or preview. Start at a shop that buys loot.")
     end
     if state then return say("Already running. Use sellhunt stop.") end
     if api.busy() then return say("Stop other item and combat scripts first.") end
