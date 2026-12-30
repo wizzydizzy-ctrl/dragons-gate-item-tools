@@ -6,6 +6,14 @@ local containerWords = {
     bag = true, sack = true, pouch = true, beltpouch = true, chest = true, coffer = true,
     box = true, strongbox = true, satchel = true, ["carry-all"] = true,
 }
+local readOnlyReports = {
+    inventory = true, inv = true, i = true, skill = true, skills = true, tac = true,
+    stat = true, status = true, delay = true, time = true, info = true, who = true,
+}
+
+local function hudRefresh()
+    return DGHUD and DGHUD.controller and DGHUD.controller.quiet_refresh
+end
 
 local function containerWord(name)
     return name:match("([a-z][a-z0-9'-]*)$")
@@ -299,6 +307,8 @@ local function tick()
         if now >= current.deadline then stop("No confirmed reply to " .. current.phase .. ". Check your inventory.") end
         return
     end
+    local refresh = hudRefresh()
+    if refresh and (refresh.active or (refresh.pack and refresh.pack.request)) then return end
     if current.phase == "scan" then
         current.rows, current.section, current.sawEquipped, current.count, current.nextBag, current.extraction = {}, nil, nil, 0, 1, nil
         return issue("inventory", "inventory")
@@ -345,9 +355,12 @@ function sellhunt.command(action)
         if current.character ~= api.character() then stop("Character changed.") end
     end)
     handler("sysDataSendRequest", function(_, command)
-        if not current.sending then
-            stop("Another command was sent. Start again to rescan the containers.")
-        end
+        if current.sending then return end
+        local text = command:lower():match("^%s*(.-)%s*$")
+        local verb = text:match("^(%a+)%f[%A]")
+        local refresh = hudRefresh()
+        if readOnlyReports[verb] or (refresh and refresh.sending == text) then return end
+        stop("Another command was sent (" .. (verb or "unknown") .. "). Start again to rescan the containers.")
     end)
     current.timer = tempTimer(0.25, tick, true)
     say(current.preview and "Reading top-level loot containers." or "Checking containers before haggling.")
