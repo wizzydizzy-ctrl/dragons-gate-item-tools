@@ -545,6 +545,7 @@ local sellhunt = makeSellHunt and makeSellHunt({
     say = say, normalize = normalize, broken = broken, protected = protected, coins = coins,
     selectors = selectors, matchesSelector = matchesSelector, ordinal = ordinal, sharedLoot = sharedLoot,
     character = character, roomNumber = roomNumber, updateRoundtime = updateRoundtime,
+    statusBox = statusBox, version = tools.version,
     busy = function() return running ~= nil or activeCombat() end,
 })
 

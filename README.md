@@ -62,6 +62,8 @@ Stop TheHunt and go to a shop that buys loot. `sellhunt` reads your carried cont
 
 SellHunt tries another safe keyword when the game cannot find the item, and saves sale keywords after a merchant confirms them. It refreshes inventory after unpacking a nested container if the move can change a numbered selector.
 
+When the run ends, the SellHunt summary shows merchant proceeds, items and containers sold, elapsed time, and known items left behind. Coins unpacked from bags are reported separately from sales.
+
 ## Status and updates
 
 All three commands support `status`, `help`, `check`, `update`, and `rollback`. They update the same package. Stop any active pickup or sale before updating. The update verifies the release archive before installing it. If a verified earlier release was saved during an update, you can restore it with `rollback`.

@@ -81,14 +81,57 @@ end
 
 local function say(message) api.say("SellHunt. " .. message) end
 
-local function stop(reason)
+local function report(current, reason, finished)
+    local elapsed = math.max(0, math.floor(getEpoch() - current.startedAt))
+    local coins = ("%d gp, %d sp"):format(current.gold, current.silver)
+    if current.copper > 0 then coins = coins .. (", %d cp"):format(current.copper) end
+    if current.unknownPayouts > 0 then coins = coins .. " (recorded)" end
+    local rows = {
+        { "Result", reason, finished and not current.blocked and "green" or "yellow" },
+        { "Items sold", current.sold },
+        { "Containers sold", current.bags },
+        { "Merchant proceeds", coins, "green" },
+        { "Elapsed", ("%dm %02ds"):format(math.floor(elapsed / 60), elapsed % 60) },
+    }
+    if current.unknownPayouts > 0 then rows[#rows + 1] = { "Unreadable payouts", current.unknownPayouts, "yellow" } end
+    if current.coinsRecovered then rows[#rows + 1] = { "Coins unpacked", current.coinsRecovered } end
+    if next(current.left) then
+        local names = {}
+        for name in pairs(current.left) do names[#names + 1] = name end
+        table.sort(names)
+        rows[#rows + 1] = { "Left behind", table.concat(names, ", "), "yellow" }
+    end
+    api.statusBox("SellHunt Summary", api.version, rows)
+end
+
+local function stop(reason, finished)
     if not state then return end
     local current = state
     state = nil
     if current.timer then killTimer(current.timer) end
     if current.trigger then killTrigger(current.trigger) end
     for _, handler in ipairs(current.handlers) do killAnonymousEventHandler(handler) end
-    if reason then say(reason .. (" Sold %d item(s) and %d container(s)."):format(current.sold, current.bags)) end
+    if reason then
+        if api.statusBox and not current.preview then report(current, reason, finished)
+        else say(reason .. (" Sold %d item(s) and %d container(s)."):format(current.sold, current.bags)) end
+    end
+end
+
+local function trackPayout(current, amount)
+    local remaining = amount
+    local payout = {}
+    for _, unit in ipairs({ "gold", "silver", "copper" }) do
+        local count = remaining:match("(%d+)%s*" .. unit:sub(1, 1) .. "p%f[%A]")
+        if count then
+            payout[unit] = tonumber(count)
+            remaining = remaining:gsub("%d+%s*" .. unit:sub(1, 1) .. "p%f[%A]", "", 1)
+        end
+    end
+    if next(payout) and remaining:match("^[%s+]*$") then
+        for unit, count in pairs(payout) do current[unit] = current[unit] + count end
+    else
+        current.unknownPayouts = current.unknownPayouts + 1
+    end
 end
 
 local function advance(phase)
@@ -180,6 +223,7 @@ local function inspectNext()
             for _, row in ipairs(current.rows) do
                 if not row.equipped and row.name == job.item.name then
                     current.refused[job.item.name], current.blocked = true, true
+                    current.left[job.item.name] = true
                     say("Left " .. job.item.name .. " in its container. An identical item is already carried loose.")
                     return advance("scan")
                 end
@@ -189,8 +233,8 @@ local function inspectNext()
         current.item = job.item
         return issue("extract", "get " .. job.selector .. " from " .. job.bagSelector)
     end
-    if current.blocked then return stop("Finished. Some contents or containers could not be sold safely.") end
-    stop("Finished.")
+    if current.blocked then return stop("Finished. Some contents or containers were left behind.", true) end
+    stop("Finished.", true)
 end
 
 onContents = function(rows)
@@ -242,7 +286,10 @@ local function confirmedExtraction(receipt)
         -- A fresh look, using the sale selector, must confirm an empty bag.
         if #known == 0 then current.contentsByBag[name], current.verifyBag = nil, name end
     end
-    if api.coins(target.name) then return inspectAgain() end
+    if api.coins(target.name) then
+        current.coinsRecovered = (current.coinsRecovered or 0) + (tonumber(receipt:match("^(%d+)%s+")) or 1)
+        return inspectAgain()
+    end
     if container(target) then
         current.contentsByBag[target.name] = nil
         local item = inventoryRow(receipt, false)
@@ -289,6 +336,7 @@ local function observeInventory(line, lower)
             current.retrieved = nil
             if prepareSale(chosen) then return end
             current.refused[item.name], current.blocked = true, true
+            current.left[item.name] = true
             say("Left " .. item.name .. " in inventory. No safe sale selector.")
         end
         return advance("next bag")
@@ -375,16 +423,18 @@ local function observe(line)
         if lower:find("no room in your inventory", 1, true) or lower:find("too heavy", 1, true) then return stop(line) end
         if absent or lower:match([[^i don't see any "]]) then
             current.refused[current.item.name], current.blocked = true, true
+            current.left[current.item.name] = true
             current.contentsByBag[current.bag.name] = nil
             return advance("scan")
         end
     elseif current.phase == "sale" then
-        local sold = lower:match("the merchant hands you .- for (.+)%.$")
+        local amount, sold = lower:match("the merchant hands you (.-) for (.+)%.$")
         if sold then
             if api.normalize(sold) ~= current.item.name or api.broken(sold) or api.protected(sold) then
                 return stop("The merchant reported a different item. Check your inventory.")
             end
             if container(current.item) then current.bags = current.bags + 1 else current.sold = current.sold + 1 end
+            trackPayout(current, amount)
             if api.sharedLoot then api.sharedLoot.remember("sale", current.item.name, current.saleWord) end
             for index, row in ipairs(current.rows) do
                 if row == current.item then
@@ -407,6 +457,7 @@ local function observe(line)
             or lower:find("won't buy that", 1, true) or lower:find("need to unready that item", 1, true) then
             say("Left " .. current.item.name .. ". " .. line)
             current.refused[current.saleKey], current.blocked = true, true
+            current.left[current.item.name] = true
             return advance("scan")
         end
     end
@@ -451,10 +502,12 @@ function sellhunt.command(action)
     if api.busy() then return say("Stop other item and combat scripts first.") end
     local player, room = api.character(), api.roomNumber()
     if not player or not room then return say("Wait for character and room data to load.") end
+    local now = getEpoch()
     state = {
         character = player, room = room, delayUntil = 0, gmcpReadyAt = 0,
-        nextAt = getEpoch() + 0.25, phase = "scan", preview = action == "preview",
+        startedAt = now, nextAt = now + 0.25, phase = "scan", preview = action == "preview",
         handlers = {}, refused = {}, saleMisses = {}, contentsByBag = {}, sold = 0, bags = 0,
+        gold = 0, silver = 0, copper = 0, unknownPayouts = 0, left = {},
     }
     local current = state
     current.trigger = tempRegexTrigger([[^(.+)$]], function()
