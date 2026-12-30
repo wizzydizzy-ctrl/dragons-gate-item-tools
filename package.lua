@@ -133,7 +133,13 @@ if lfs.attributes(localCatalog, "mode") == "file" then
     local ok, rows = pcall(dofile, localCatalog)
     if ok and type(rows) == "table" then
         for item, row in pairs(rows) do
-            if type(item) == "string" and type(row) == "table" then catalog[item] = row end
+            if type(item) == "string" and type(row) == "table" then
+                -- Published observations take precedence over older local snapshots.
+                local merged = {}
+                for field, value in pairs(row) do merged[field] = value end
+                for field, value in pairs(catalog[item] or {}) do merged[field] = value end
+                catalog[item] = merged
+            end
         end
     else
         package.say("Could not load the optional local item catalog. Using the bundled catalog.")
@@ -144,11 +150,14 @@ local lootValues = config.lootValues
 local localValues = home .. "/DragonGateCombat/LocalCatalogs/DragonGateLootValues.lua"
 if lfs.attributes(localValues, "mode") == "file" then
     local ok, rows = pcall(dofile, localValues)
-    if ok and type(rows) == "table" then lootValues = rows end
+    if ok and type(rows) == "table" then
+        for item, row in pairs(rows) do lootValues[item] = row end
+    end
 end
 if not (DGSharedLootWords and DGSharedLootWords.rejected) then DGSharedLootWords = config.sharedLoot() end
 config.engine(catalog, config.version, DGSharedLootWords, lootValues, config.statusBox, config.sellhunt, config.abbreviate)
 local tools = DGItemTools
+tools.lootCatalog = { selectors = catalog, values = lootValues }
 local settings = readJSON("settings.json")
 if type(settings.haggle) == "boolean" then tools.haggle = settings.haggle end
 function tools.saveHaggle()

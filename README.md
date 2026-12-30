@@ -68,6 +68,8 @@ When the run ends, the SellHunt summary shows merchant proceeds, items and conta
 
 All three commands support `status`, `help`, `check`, `update`, and `rollback`. They update the same package. Stop any active pickup or sale before updating. The update verifies the release archive before installing it. If a verified earlier release was saved during an update, you can restore it with `rollback`.
 
+Item Tools also publishes its loot keywords and values to compatible packages in the same Mudlet profile. Use `getall update` to refresh the catalog for all of them.
+
 ```text
 getall check
 getall update
