@@ -305,7 +305,12 @@ local function matchesSelector(name, key, selling)
     return false
 end
 
+local function inWetBar(state)
+    return not state.selling and (state.room == 1776 or state.roomTitle == "[Haunted House, Wet Bar]")
+end
+
 local function safeSelector(state, key)
+    if inWetBar(state) and (("bar"):sub(1, #key) == key or ("wet"):sub(1, #key) == key) then return false end
     for name in pairs(state.protectedNames) do
         if matchesSelector(name, key, state.selling) then return false end
     end
@@ -325,7 +330,9 @@ end
 
 local function plan(state)
     for _, item in ipairs(state.items) do
-        if (state.selling and (item.broken or protected(item.name))) or (not state.selling and food(item.name)) then
+        item.roomFixture = inWetBar(state) and (item.name == "bar" or item.name == "wet bar")
+        if item.roomFixture or (state.selling and (item.broken or protected(item.name)))
+            or (not state.selling and food(item.name)) then
             state.protectedNames[item.name] = true
         end
     end
@@ -333,7 +340,8 @@ local function plan(state)
     for _, item in ipairs(state.items) do
         if state.protectedNames[item.name] then
             item.skip, item.fixed = true, true
-            if not state.selling then item.reason = "food"
+            if item.roomFixture then item.reason = "room fixture"
+            elseif not state.selling then item.reason = "food"
             elseif item.broken then item.reason = "broken"
             else item.reason = protected(item.name) and "backpack" or "same name as equipped or broken gear" end
         else
@@ -345,7 +353,7 @@ local function plan(state)
             end
             if #item.candidates == 0 then
                 item.skip, item.fixed = true, true
-                item.reason = state.selling and "selector overlaps protected gear" or "no selector that avoids food"
+                item.reason = state.selling and "selector overlaps protected gear" or "selector overlaps protected loot"
             else
                 list[#list + 1] = item.name .. " [" .. (item.candidates[1] or "unknown") .. "]"
             end
