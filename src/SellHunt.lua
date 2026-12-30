@@ -384,7 +384,7 @@ local function tick()
     if current.room ~= api.roomNumber() or current.character ~= api.character() then return stop("Room or character changed.") end
     local now = getEpoch()
     api.updateRoundtime(current, now)
-    if now < math.max(current.nextAt, current.delayUntil, current.gmcpReadyAt) then return end
+    if now < math.max(current.nextAt, current.delayUntil, current.gmcpReadyAt, current.drainViewUntil or 0) then return end
     if current.deadline then
         if now >= current.deadline then stop("No confirmed reply to " .. current.phase .. ". Check your inventory.") end
         return
@@ -441,12 +441,12 @@ function sellhunt.command(action)
         local text = command:lower():match("^%s*(.-)%s*$")
         local verb = text:match("^(%a+)%f[%A]")
         local refresh = hudRefresh()
-        if readOnlyReports[verb] then return end
-        if refresh and refresh.sending == text then
-            -- Container views can produce an unqualified "nothing inside" reply.
-            if (verb == "look" or verb == "examine") and current.deadline
-                and (current.phase == "inspect" or current.phase == "verify") then
-                current.contents = nil
+        local looking = verb == "l" or verb == "look" or verb == "examine"
+        local hudRead = refresh and refresh.sending == text
+        if looking or hudRead or readOnlyReports[verb] then
+            if current.deadline and looking and (current.phase == "inspect" or current.phase == "verify") then
+                -- Ignore the two overlapping views and ask again after their output drains.
+                current.contents, current.drainViewUntil = nil, getEpoch() + 1
                 advance(current.phase == "verify" and "verify empty" or "inspect ready")
             end
             return
