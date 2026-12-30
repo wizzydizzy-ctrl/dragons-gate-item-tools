@@ -67,6 +67,8 @@ When the run ends, the SellHunt summary shows merchant proceeds, items and conta
 
 `sellhunt` toggles the session. `sellhunt reset` starts a fresh inventory scan once any in-progress sale or container action has been confirmed. SellHunt reports when there are no eligible loot containers in your carried inventory.
 
+Chat, emotes, and read-only commands can run during a sale. SellHunt stops if you leave the room or send a command that can change inventory or start another transaction.
+
 ## Status and updates
 
 All three commands support `status`, `help`, `check`, `update`, and `rollback`. They update the same package. Stop any active pickup or sale before updating. The update verifies the release archive before installing it. If a verified earlier release was saved during an update, you can restore it with `rollback`.

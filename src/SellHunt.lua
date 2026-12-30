@@ -7,9 +7,17 @@ local containerWords = {
     box = true, strongbox = true, satchel = true, ["carry-all"] = true,
 }
 local replyPace = 0.25
-local readOnlyReports = {
-    inventory = true, inv = true, i = true, skill = true, skills = true, tac = true,
-    stat = true, status = true, delay = true, time = true, info = true, who = true,
+local inventoryCommands = {
+    get = true, take = true, drop = true, put = true, give = true, throw = true,
+    ready = true, unready = true, wear = true, remove = true, ["break"] = true,
+    open = true, close = true, lock = true, unlock = true, pick = true,
+    eat = true, drink = true, sip = true, quaff = true, steal = true, strip = true,
+}
+local shopCommands = {buy = true, sell = true, haggle = true, claim = true}
+local inspectPhases = {verify = "verify empty", inspect = "inspect ready", ["bare sale"] = "inspect bare sale"}
+local speechVerbs = {
+    says = true, tells = true, asks = true, exclaims = true, whispers = true,
+    shouts = true, yells = true, mutters = true, replies = true,
 }
 
 local function hudRefresh()
@@ -374,12 +382,17 @@ local function observe(line)
         or lower:match("^you put on ") or lower:match("^you strap ") then
         return stop("Inventory changed. Start again to rescan it.")
     end
-    if lower:find("type-ahead queue full", 1, true) or lower:find("command queue cleared", 1, true)
-        or lower:find("there is no shop here", 1, true) or lower:find("shop is closed", 1, true)
-        or lower:find("we don't buy things here", 1, true) or lower:find("while in combat", 1, true) then
+    if lower:match("^%*%s+type%-ahead queue full[.!]") or lower == "** command queue cleared." then
         return stop(line)
     end
     if not current.deadline then return end
+    local speech = lower:match("^[%a][%w'%-]* (%a+).-[,:]%s*\"")
+    if speechVerbs[speech] then return end
+    if current.phase == "sale" and (lower:match("^there is no shop here[!.]?$")
+        or lower:match("^the shop is closed[!.]?$") or lower:match("^shop is closed[!.]?$")
+        or lower:match("^we don't buy things here[!.]?$") or lower:match("^you cannot .- while in combat[!.]?$")) then
+        return stop(line)
+    end
     if current.phase == "inventory" then
         return observeInventory(line, lower)
     end
@@ -584,20 +597,19 @@ function sellhunt.command(action)
         if current.sending then return end
         local text = command:lower():match("^%s*(.-)%s*$")
         local verb = text:match("^(%a+)%f[%A]")
-        local refresh = hudRefresh()
         local looking = verb == "l" or verb == "look" or verb == "examine"
-        local hudRead = refresh and refresh.sending == text
-        if looking or hudRead or readOnlyReports[verb] then
-            if current.deadline and looking and (current.phase == "inspect" or current.phase == "verify"
-                or current.phase == "bare sale") then
-                -- Ignore the two overlapping views and ask again after their output drains.
-                current.contents, current.drainViewUntil = nil, getEpoch() + 1
-                local nextPhase = {verify = "verify empty", inspect = "inspect ready", ["bare sale"] = "inspect bare sale"}
-                advance(nextPhase[current.phase])
-            end
-            return
+        local retry = looking and inspectPhases[current.phase]
+        if current.deadline and retry then
+            -- Ignore overlapping views and ask again after their output drains.
+            current.contents, current.drainViewUntil = nil, getEpoch() + 1
+            return advance(retry)
         end
-        stop("Another command was sent (" .. (verb or "unknown") .. "). Start again to rescan the containers.")
+        local shopAction = verb == "shop" and text:match("^shop%s+(%a+)")
+        if inventoryCommands[verb] or shopCommands[shopAction] then
+            return stop("An inventory command was sent (" .. verb .. "). Start again to rescan the containers.")
+        end
+        if verb == "logout" or verb == "quit" or verb == "exit" then return stop("Leaving the game.") end
+        -- Movement stops on a confirmed room change. Chat and unrelated commands can run during a sale.
     end)
     current.timer = tempTimer(0.25, tick, true)
     say(current.preview and "Reading top-level loot containers." or "Checking containers before haggling.")
