@@ -219,6 +219,7 @@ end
 local function cleanupSelection(state, reason)
     if state.target then state.target.reason = reason or state.target.reason end
     state.phase, state.target, state.deadline = "next", nil, nil
+    state.selector, state.saleRecovery = nil, nil
 end
 
 local function acknowledgeItem(state, name)
@@ -327,6 +328,67 @@ local function safeSelector(state, key)
     end
     state.equippedOffsets[key] = offset
     return true
+end
+
+local function recoverSale(state, reason, missing)
+    local recovery = state.saleRecovery
+    if recovery then
+        recovery.reason = reason
+    else
+        local count = state.equippedOffsets[state.word] or 0
+        for _, item in ipairs(state.items) do
+            if item == state.target or matchesSelector(item.name, state.word, true) then count = count + 1 end
+        end
+        recovery = {
+            failed = state.selector, first = state.selector, next = 1, count = count,
+            reason = reason, declined = reason == "merchant refused", missing = missing,
+        }
+        state.saleRecovery = recovery
+    end
+    state.phase, state.deadline = "recoverSale", nil
+end
+
+local function nextSaleInspection(state)
+    local recovery = state.saleRecovery
+    if recovery.first then
+        local selector = recovery.first
+        recovery.first = nil
+        return selector
+    end
+    while recovery.next <= recovery.count do
+        local selector = ordinal(recovery.next, state.word)
+        recovery.next = recovery.next + 1
+        if not state.tried[selector] then return selector end
+    end
+    -- A missing ordinal is not evidence against the keyword itself.
+    if recovery.missing and recovery.count == 1 and not recovery.found
+        and sharedLoot and sharedLoot.reject and not state.interleaved then
+        sharedLoot.reject("sale", state.target.name, state.word)
+    end
+    cleanupSelection(state, recovery.reason)
+end
+
+local function declineSale(state)
+    say("Skipped " .. state.target.name .. ". The merchant won't buy it here.")
+    state.target.skip, state.target.fixed = true, true
+    cleanupSelection(state, "merchant refused")
+end
+
+local function observeSaleInspection(state, lower, missing)
+    local label = lower:match("^it looks like (.+)%.$")
+    if not label and not missing then return end
+    local recovery = state.saleRecovery
+    state.phase, state.deadline = "recoverSale", nil
+    if not label or normalize(label) ~= state.target.name then return end
+    recovery.found = true
+    if broken(label) or protected(state.target.name) or state.protectedNames[state.target.name] then return end
+    -- An identical display name does not identify which copy is equipped.
+    for _, equipped in ipairs(state.equipped) do
+        if equipped == state.target.name then return end
+    end
+    if state.selector == recovery.failed and recovery.declined then return declineSale(state) end
+    if state.tried[state.selector] then return end
+    state.phase = "retrySale"
 end
 
 local function plan(state)
@@ -444,6 +506,14 @@ local function observeResult(state, line)
         or lower:find("we don't buy things here", 1, true) then return stop(line) end
     if lower == "you must stand up first!" or lower:find("command queue cleared", 1, true)
         or lower:find("type-ahead queue full", 1, true) then return stop(line) end
+    local missing = lower:match('^i see no "([^"]+)"')
+        or lower:match('^you have no "([^"]+)" in your inventory!')
+        or lower:match([[^you don't have "([^"]+)" in your inventory!]])
+    local notFound = missing or lower == "i don't see what you are referring to."
+    local missingWord = missing and missing:gsub("^%d+%s+", "")
+    if state.phase == "inspectSale" then
+        return observeSaleInspection(state, lower, notFound and (not missing or missingWord == state.word))
+    end
     if state.phase == "get" then
         local item = lower:match("^you pick up (.+)[.!]$")
         if item then return acknowledgeItem(state, normalize(item)) end
@@ -467,23 +537,21 @@ local function observeResult(state, line)
             return acknowledgeItem(state, name)
         end
         if lower == "you need to unready that item so i can look at it." then
-            return cleanupSelection(state, "merchant selected readied gear")
+            return recoverSale(state, "merchant selected readied gear")
         end
         if lower:find("sorry, not interested", 1, true) or lower:find("don't buy that", 1, true)
             or lower:find("won't buy that", 1, true) then
-            say("Skipped " .. state.target.name .. ". The merchant won't buy it here.")
-            state.target.skip, state.target.fixed = true, true
-            return cleanupSelection(state, "merchant refused")
+            if state.saleRecovery then return declineSale(state) end
+            return recoverSale(state, "merchant refused")
+        end
+        if notFound and (not missing or missingWord == state.word) then
+            return recoverSale(state, line, true)
         end
     end
-    local missing = lower:match('^i see no "([^"]+)"')
-        or lower:match('^you have no "([^"]+)" in your inventory!')
-        or lower:match([[^you don't have "([^"]+)" in your inventory!]])
-    if missing or lower == "i don't see what you are referring to." then
-        local word = missing and missing:gsub("^%d+%s+", "") or nil
+    if state.phase == "get" and notFound then
         if sharedLoot and sharedLoot.reject and state.target and state.word and not state.interleaved
-            and (not missing or word == state.word) then
-            sharedLoot.reject(state.selling and "sale" or "pickup", state.target.name, state.word)
+            and (not missing or missingWord == state.word) then
+            sharedLoot.reject("pickup", state.target.name, state.word)
         end
         cleanupSelection(state, line)
     elseif state.phase == "get" and (line == ">" or line:match("^%[%d+%].*>$")) then
@@ -505,6 +573,8 @@ local function tick()
                 not state.selling and not state.preview and "count" or "scan", nil, nil, ""
             state.inventoryCount, state.items, state.equipped = 0, {}, {}
             state.section, state.sawEquipped, state.pickOrder = nil, nil, nil
+            state.protectedNames, state.equippedOffsets, state.tried = {}, {}, {}
+            state.target, state.selector, state.saleRecovery = nil, nil, nil
         end
     end
     if state.room ~= roomNumber() or state.character ~= character() then return stop("Room or character changed.") end
@@ -516,23 +586,31 @@ local function tick()
             return stop("The game did not return a complete " .. ((state.selling or state.phase == "count") and "inventory." or "room view."))
         end
         if state.phase == "sale" then return stop("Sale timed out. Check your inventory.") end
+        if state.phase == "inspectSale" then return stop("Item inspection timed out. Start a new sale when ready.") end
         cleanupSelection(state, "no matching reply")
     end
     if (state.phase == "scan" or state.phase == "count") and state.deadline then return end
     local command
     if state.phase == "scan" or state.phase == "count" then
         command = (state.selling or state.phase == "count") and "inventory" or "look"
+    elseif state.phase == "recoverSale" then
+        state.selector = nextSaleInspection(state)
+        if not state.selector then return end
+        state.phase, command = "inspectSale", "look at " .. state.selector
+    elseif state.phase == "retrySale" then
+        state.tried[state.selector] = true
+        state.phase = "sale"
     elseif state.phase == "next" then
         local selector = selectNext(state)
         if not selector then return end
         state.phase = state.selling and "sale" or "get"
-        if state.selling then
-            command = (tools.haggle and "shop haggle sell " or "shop sell ") .. selector .. " confirm"
-        else
-            command = "get " .. selector
-        end
+        state.selector = selector
+        if not state.selling then command = "get " .. selector end
     else
         return
+    end
+    if state.phase == "sale" then
+        command = (tools.haggle and "shop haggle sell " or "shop sell ") .. state.selector .. " confirm"
     end
     state.deadline = now + (state.phase == "sale" and 15 or 6)
     notBefore = now + 0.4
@@ -597,7 +675,9 @@ local function start(selling, preview)
                 or line:match("^You give ") or line:match("^You place .+ within ")) then
                 return stop("Inventory changed. Start a new sale when ready.")
             end
-            if state.phase ~= "next" then observeResult(state, line) end
+            if state.phase == "sale" or state.phase == "inspectSale" or state.phase == "get" then
+                observeResult(state, line)
+            end
         end
     end)
     local function register(event, handler)
@@ -611,6 +691,9 @@ local function start(selling, preview)
     register("sysDataSendRequest", function(_, command)
         -- Another item command can change the inventory order used by the sale.
         if state.sending or state.preview or (DGAutoLight and DGAutoLight.isRunning()) then return end
+        if state.phase == "inspectSale" and command:lower():match("^%s*l%a*%s+at%s+") then
+            return stop("Another item inspection was sent. Start a new sale when ready.")
+        end
         local verb = command:lower():match("^%s*(%a+)")
         if verb == "shop" or verb == "get" or verb == "take" or verb == "drop" or verb == "put"
             or verb == "wear" or verb == "ready" or verb == "remove" or verb == "unready" or verb == "give"
