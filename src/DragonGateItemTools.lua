@@ -370,7 +370,14 @@ local function plan(state)
 end
 
 local function observeRoom(state, line)
-    if line:lower():match("^it's too dark to see anything") then return stop("The room is too dark to scan.") end
+    local lower = line:lower()
+    if lower:match("^it's too dark to see anything") or lower:match("^it is too dark to see anything") then
+        if DGAutoLight and DGAutoLight.waitForLocalLight(state, line) then
+            state.phase, state.deadline, state.roomTitle, state.text = "scan", nil, nil, ""
+            return
+        end
+        return stop("The room is too dark to scan. Enable AutoLight or ready a light and retry.")
+    end
     if line:match("^%[[^%[%]]+%]$") and not line:match("^%[%d") then
         state.roomTitle, state.text = line, ""
         return
@@ -475,6 +482,18 @@ end
 local function tick()
     local state = running
     if not state then return end
+    if DGAutoLight then
+        local waiting, finished = DGAutoLight.waiting(state)
+        if waiting then return end
+        if finished then
+            local _, success = DGAutoLight.result()
+            if not success then return stop("AutoLight could not confirm a light. Ready one and retry.") end
+            state.phase, state.deadline, state.roomTitle, state.text =
+                not state.selling and not state.preview and "count" or "scan", nil, nil, ""
+            state.inventoryCount, state.items, state.equipped = 0, {}, {}
+            state.section, state.sawEquipped, state.pickOrder = nil, nil, nil
+        end
+    end
     if state.room ~= roomNumber() or state.character ~= character() then return stop("Room or character changed.") end
     local now = getEpoch()
     updateRoundtime(state, now)
@@ -526,6 +545,11 @@ local function start(selling, preview)
     state.trigger = tempRegexTrigger([[^(.+)$]], function()
         if running ~= state then return end
         local line = matches[2]:match("^[%s%c]*(.-)[%s%c]*$")
+        if DGAutoLight and DGAutoLight.waitForLocalLight(state, line) then
+            state.phase, state.deadline, state.roomTitle, state.text = "scan", nil, nil, ""
+            return
+        end
+        if DGAutoLight and DGAutoLight.isRunning() and not DGAutoLight.isDark(line) then return end
         if selling and (line:match("^Your .+ just broke!$") or line:match("^You break .+[.!]$")) then
             return stop("An item broke. Start a new sale to refresh inventory.")
         end
@@ -554,7 +578,7 @@ local function start(selling, preview)
     register("sysDisconnectionEvent", function() stop("Disconnected.") end)
     register("sysDataSendRequest", function(_, command)
         -- Another item command can change the inventory order used by the sale.
-        if state.sending or state.preview then return end
+        if state.sending or state.preview or (DGAutoLight and DGAutoLight.isRunning()) then return end
         local verb = command:lower():match("^%s*(%a+)")
         if verb == "shop" or verb == "get" or verb == "take" or verb == "drop" or verb == "put"
             or verb == "wear" or verb == "ready" or verb == "remove" or verb == "unready" or verb == "give"
