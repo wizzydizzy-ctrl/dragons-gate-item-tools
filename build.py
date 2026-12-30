@@ -27,10 +27,10 @@ def write_package(output, name, script, *, version=None):
     if version:
         metadata += f'title = "Dragon\'s Gate Item Tools"\nversion = "{version}"\n'
         aliases = ET.SubElement(root, "AliasPackage")
-        for command, legacy in (("getall", "pickroom"), ("sellall", "sellcarried")):
+        for command, names in (("getall", "getall|pickroom"), ("sellall", "sellall|sellcarried"), ("sellhunt", "sellhunt")):
             alias = ET.SubElement(aliases, "Alias", isActive="yes", isFolder="no")
             ET.SubElement(alias, "name").text = command + " Command"
-            ET.SubElement(alias, "regex").text = rf"(?i)^(?:{command}|{legacy})(?:[ \t]+(.*))?$"
+            ET.SubElement(alias, "regex").text = rf"(?i)^(?:{names})(?:[ \t]+(.*))?$"
             ET.SubElement(alias, "script").text = (
                 f'if DGItemTools then DGItemTools.command("{command}", matches[2]) '
                 'else echo("\\n[DG Items] Package failed to load.\\n") end'
@@ -58,11 +58,13 @@ def build(version, output):
     functions = ",\n".join(lua_function(HERE / fn) for fn in ("updater.lua", "sha256.lua"))
     catalog = lua_function(HERE / "data" / "DragonGateItemSelectors.lua")
     engine = lua_function(HERE / "src" / "DragonGateItemTools.lua")
+    sellhunt = lua_function(HERE / "src" / "SellHunt.lua")
     shared = lua_function(HERE / "data" / "DragonGateLootWords.lua")
     values = lua_function(HERE / "data" / "DragonGateLootValues.lua")
     status_box = lua_function(HERE / "StatusBox.lua")
     runtime = (bootstrap + f'initialize({{version = "{version}", catalog = ({catalog})(),'
-               f' engine = {engine}, sharedLoot = {shared}, lootValues = ({values})(), statusBox = ({status_box})()}}, {functions})\n')
+               f' engine = {engine}, sellhunt = {sellhunt}, sharedLoot = {shared},'
+               f' lootValues = ({values})(), statusBox = ({status_box})()}}, {functions})\n')
     installer_name = NAME + "Installer"
     installer = (
         bootstrap + "tempTimer(0.25, function()\n"

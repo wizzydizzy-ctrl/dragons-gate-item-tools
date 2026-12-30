@@ -4,7 +4,7 @@
 -- A trigger can call expandAlias("getall") or expandAlias("sellall start").
 -- Room pickup leaves food on the ground.
 -- Sales are limited to the initial carried inventory. Backpacks, equipped gear, and broken items are protected.
-local catalog, version, sharedLoot, lootValues, statusBox = ...
+local catalog, version, sharedLoot, lootValues, statusBox, makeSellHunt = ...
 if not catalog then
     local directory = assert(debug.getinfo(1, "S").source:match("^@(.*/)"))
     catalog = assert(loadfile(directory .. "DragonGateItemSelectors.lua"))()
@@ -528,7 +528,24 @@ local function tick()
     state.sending = false
 end
 
+local function activeCombat()
+    if OldCemeteryHunt and OldCemeteryHunt.running then return true end
+    if GrindShield and GrindShield.isRunning and GrindShield.isRunning() then return true end
+    for _, entry in pairs(DGCombatPackages and DGCombatPackages.entries or {}) do
+        if entry.isRunning() then return true end
+    end
+    return false
+end
+
+local sellhunt = makeSellHunt and makeSellHunt({
+    say = say, normalize = normalize, broken = broken, protected = protected, coins = coins,
+    selectors = selectors, matchesSelector = matchesSelector, ordinal = ordinal, sharedLoot = sharedLoot,
+    character = character, roomNumber = roomNumber, updateRoundtime = updateRoundtime,
+    busy = function() return running ~= nil or activeCombat() end,
+})
+
 local function start(selling, preview)
+    if sellhunt and sellhunt.isRunning() then return say("SellHunt is active. Use sellhunt stop first.") end
     if running then
         if running.selling == selling then return status(selling) end
         return say(running.selling and "SellAll is active. Use sellall stop first."
@@ -592,6 +609,13 @@ end
 
 function tools.command(mode, action)
     action = (action or ""):lower():match("^%s*(.-)%s*$")
+    if mode == "sellhunt" and sellhunt then
+        if tools.release then
+            if action == "check" or action == "update" then return tools.release.fetch(action) end
+            if action == "rollback" then return tools.release.rollback() end
+        end
+        return sellhunt.command(action)
+    end
     local selling = mode == "sellall" or mode == "sellcarried"
     if action == "" then action = running and running.selling == selling and "stop" or "start" end
     if action == "stop" then
@@ -620,11 +644,12 @@ function tools.command(mode, action)
 end
 
 function tools.isRunning()
-    return running ~= nil
+    return running ~= nil or sellhunt and sellhunt.isRunning() or false
 end
 
 function tools.dispose()
     stop()
+    if sellhunt then sellhunt.stop() end
     if tools.release then tools.release.cancel() end
     if tools.uninstall then killAnonymousEventHandler(tools.uninstall) end
 end

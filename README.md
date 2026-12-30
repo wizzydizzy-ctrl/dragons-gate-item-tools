@@ -1,12 +1,12 @@
 # Dragon’s Gate Item Tools
 
-Pick up visible room loot with `getall` and sell eligible carried items with `sellall`.
+Pick up visible room loot with `getall`, sell eligible carried items with `sellall`, or unpack and haggle hunt loot with `sellhunt`.
 
 ## Requirements
 
 - Mudlet 5.0 or later and a logged-in Dragon’s Gate profile with GMCP character and room data.
 - Enough carrying space for `getall`. Stand where you can see the room.
-- An open shop that buys items for `sellall`. Use `sellall preview` to review the sale before you start and keep items you want to retain in your backpack.
+- An open shop that buys items for `sellall` and `sellhunt`. Keep items you want to retain in your backpack. `sellhunt` needs a free inventory slot to unpack most items.
 
 ## Install or upgrade in Mudlet
 
@@ -47,9 +47,20 @@ Pickup words are shared with compatible packages in this Mudlet profile. Merchan
 
 Known failed words are skipped in later sessions. Capacity, weight, and merchant refusals leave the word lists alone.
 
+## Unpack and haggle hunt loot
+
+```text
+sellhunt
+sellhunt preview
+sellhunt status
+sellhunt stop
+```
+
+Stop TheHunt and go to a shop that buys loot. `sellhunt` reads your carried containers as they are now, including bags packed in an earlier session. It opens loot containers, retrieves their contents one at a time, and waits for each merchant reply. As it brings nested containers out, it reads and empties them too. It haggles a container only after the game reports that it is empty. It leaves backpacks, equipped gear, broken items, and containers it cannot safely empty. Loose items that were already in your inventory are outside this sale. If a merchant refuses an item after it has been unpacked, it stays in your inventory. `sellhunt preview` lists the visible contents of open, top-level containers without unpacking them.
+
 ## Status and updates
 
-Either command supports `status`, `help`, `check`, `update`, and `rollback`. Both update the same package. Stop any active pickup or sale before updating. The update verifies the release archive before installing it. If a verified earlier release was saved during an update, you can restore it with `rollback`.
+All three commands support `status`, `help`, `check`, `update`, and `rollback`. They update the same package. Stop any active pickup or sale before updating. The update verifies the release archive before installing it. If a verified earlier release was saved during an update, you can restore it with `rollback`.
 
 ```text
 getall check

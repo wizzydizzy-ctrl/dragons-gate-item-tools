@@ -1,0 +1,356 @@
+-- Inspect actual container contents so bags packed by hand or in an earlier session work too.
+local api = ...
+local sellhunt = {}
+local state
+local containerWords = {
+    bag = true, sack = true, pouch = true, beltpouch = true, chest = true, coffer = true,
+    box = true, strongbox = true, satchel = true, ["carry-all"] = true,
+}
+
+local function containerWord(name)
+    return name:match("([a-z][a-z0-9'-]*)$")
+end
+
+local function container(item)
+    return containerWords[containerWord(item.name)] and not api.protected(item.name)
+end
+
+local function inventoryRow(label, equipped, line)
+    return {
+        name = api.normalize(label), equipped = equipped, broken = api.broken(line or label),
+        quantity = tonumber(label:match("^%s*(%d+)%s+")) or 1,
+        closed = label:lower():match("%f[%a]closed%f[%A]") ~= nil,
+    }
+end
+
+local function select(rows, target, words, selling, allowEquippedOffset)
+    for _, word in ipairs(words) do
+        local count, safe, targetCount = 0, true
+        for _, row in ipairs(rows) do
+            if row == target or api.matchesSelector(row.name, word, selling) then
+                if api.protected(row.name) or row.broken or (row.equipped and not allowEquippedOffset) then
+                    safe = false
+                    break
+                end
+                if row.equipped and not (" " .. row.name .. " "):find(" " .. word .. " ", 1, true) then
+                    safe = false
+                    break
+                end
+                if row == target then targetCount = count + 1 end
+                count = count + row.quantity
+            end
+        end
+        if safe and targetCount then return api.ordinal(targetCount, word), word end
+    end
+end
+
+local function containerSelector(rows, target)
+    local word = containerWord(target.name)
+    local candidates = { word }
+    for _, alternative in ipairs(api.selectors(target.name, false)) do
+        if alternative ~= word then candidates[#candidates + 1] = alternative end
+    end
+    return select(rows, target, candidates, false, false)
+end
+
+local function contents(text)
+    text = text:gsub(",?%s+and%s+(an?%s+)", ", %1"):gsub(",?%s+and%s+(some%s+)", ", %1")
+        :gsub(",?%s+and%s+(%d+%s+)", ", %1")
+    local rows = {}
+    for label in text:gmatch("[^,]+") do
+        local row = inventoryRow(label, false)
+        if row.name == "" then return end
+        rows[#rows + 1] = row
+    end
+    return rows
+end
+
+local function say(message) api.say("SellHunt. " .. message) end
+
+local function stop(reason)
+    if not state then return end
+    local current = state
+    state = nil
+    if current.timer then killTimer(current.timer) end
+    if current.trigger then killTrigger(current.trigger) end
+    for _, handler in ipairs(current.handlers) do killAnonymousEventHandler(handler) end
+    if reason then say(reason .. (" Sold %d item(s) and %d container(s)."):format(current.sold, current.bags)) end
+end
+
+local function advance(phase)
+    state.phase, state.deadline, state.nextAt = phase, nil, getEpoch() + 0.4
+end
+
+local function issue(phase, command)
+    state.phase, state.deadline = phase, getEpoch() + (phase == "sale" and 18 or 8)
+    state.sending = true
+    send(command)
+    if state then state.sending = nil end
+end
+
+local function inspectNext()
+    local current = state
+    for index = current.nextBag, #current.rows do
+        local bag = current.rows[index]
+        if not bag.equipped and not bag.broken and container(bag) then
+            local selector = containerSelector(current.rows, bag)
+            if selector then
+                current.nextBag, current.bag, current.bagSelector = index + 1, bag, selector
+                if bag.closed and not current.preview then return issue("open", "open " .. selector) end
+                return issue("inspect", "look in " .. selector)
+            end
+            current.blocked = true
+        end
+    end
+    if current.preview then
+        return stop("Preview complete. Closed containers were left closed.")
+    end
+    if current.extraction then
+        local job = current.extraction
+        current.extraction = nil
+        if not container(job.item) and not api.coins(job.item.name) then
+            for _, row in ipairs(current.rows) do
+                if not row.equipped and row.name == job.item.name then
+                    current.refused[job.item.name], current.blocked = true, true
+                    say("Left " .. job.item.name .. " in its container. An identical item is already carried loose.")
+                    return advance("scan")
+                end
+            end
+        end
+        current.bag, current.bagSelector = job.bag, job.bagSelector
+        current.item, current.sourceWord = job.item, job.word
+        return issue("extract", "get " .. job.selector .. " from " .. job.bagSelector)
+    end
+    if current.blocked then return stop("Finished. Some contents or containers could not be sold safely.") end
+    stop("Finished.")
+end
+
+local function onContents(rows)
+    local current = state
+    if current.preview then
+        local names = {}
+        for _, row in ipairs(rows) do names[#names + 1] = row.name end
+        say(current.bag.name .. " [" .. current.bagSelector .. "] contains " .. (#names > 0 and table.concat(names, ", ") or "nothing") .. ".")
+        return advance("next bag")
+    end
+    if #rows == 0 then
+        local key = "empty:" .. current.bag.name
+        if not current.refused[key] then
+            current.item, current.saleKey = current.bag, key
+            current.saleSelector, current.saleWord = select(current.rows, current.bag, api.selectors(current.bag.name, true), true, false)
+            if current.saleSelector == current.bagSelector then return advance("sell") end
+            if current.saleSelector then
+                current.bagSelector = current.saleSelector
+                return advance("verify empty")
+            end
+        end
+        current.blocked = true
+    else
+        -- Sell any verified empty top-level wrapper first to free a slot for deeper nesting.
+        for _, item in ipairs(rows) do
+            if not item.broken and not api.protected(item.name) and not current.refused[item.name]
+                and (current.count < 25 or api.coins(item.name)) then
+                local words = container(item) and { containerWord(item.name) } or api.selectors(item.name, false)
+                local selector, word = select(rows, item, words, false, false)
+                if selector and (not current.extraction or container(current.extraction.item) and not container(item)) then
+                    current.extraction = { bag = current.bag, bagSelector = current.bagSelector, item = item, selector = selector, word = word }
+                end
+            end
+        end
+        if not current.extraction then current.blocked = true end
+    end
+    advance("next bag")
+end
+
+local function observeInventory(line, lower)
+    local current = state
+    if lower == "items equipped:" then current.section, current.sawEquipped = "equipped", true; return end
+    if lower == "items carried:" then current.section = "carried"; return end
+    if lower:match("^your inventory totals ") and current.section == "carried" and current.sawEquipped then
+        if current.retrieved then
+            local item = current.retrieved
+            local chosen
+            for _, row in ipairs(current.rows) do
+                if not row.equipped and not row.broken and row.name == item.name then chosen = row; break end
+            end
+            if not chosen then return stop("The retrieved item was missing from the new inventory.") end
+            local words = api.selectors(item.name, true)
+            current.item, current.saleKey = chosen, item.name
+            current.saleSelector, current.saleWord = select(current.rows, chosen, words, true, true)
+            current.retrieved = nil
+            if current.saleSelector then return advance("sell") end
+            current.refused[item.name], current.blocked = true, true
+            say("Left " .. item.name .. " in inventory. No safe sale selector.")
+        end
+        return advance("next bag")
+    end
+    local label = current.section and line:match("^(.-)%s+%[[%d.]+%s+lbs?%]")
+    if label then
+        local row = inventoryRow(label, current.section == "equipped", line)
+        current.rows[#current.rows + 1] = row
+        current.count = current.count + row.quantity
+    end
+end
+
+local function observe(line)
+    local current, lower = state, line:lower()
+    local delay = tonumber(lower:match("^%[([%d.]+) sec%. delay%]$"))
+    if delay then
+        current.delayUntil = math.max(current.delayUntil, getEpoch() + delay + 0.25)
+        if current.deadline then current.deadline = math.max(current.deadline, current.delayUntil + 6) end
+        return
+    end
+    if lower:match("^your .+ just broke!") or lower:match("^you drop ") or lower:match("^you pick up ")
+        or lower:match("^you place .+ within ") or lower:match("^you give ")
+        or lower:match("^you put on ") or lower:match("^you strap ") then
+        return stop("Inventory changed. Start again to rescan it.")
+    end
+    if lower:find("type-ahead queue full", 1, true) or lower:find("command queue cleared", 1, true)
+        or lower:find("there is no shop here", 1, true) or lower:find("shop is closed", 1, true)
+        or lower:find("we don't buy things here", 1, true) or lower:find("while in combat", 1, true) then
+        return stop(line)
+    end
+    if not current.deadline then return end
+    if current.phase == "inventory" then
+        return observeInventory(line, lower)
+    end
+    local absent = lower == "i don't see what you are referring to." or lower:match('^i see no "')
+        or lower:match([[^you don't have "]]) or lower:match('^you have no "')
+    if current.phase == "open" then
+        local opened = lower:match("^you open (.+)%.$")
+        if opened and api.normalize(opened) ~= current.bag.name then return stop("The game opened a different container.") end
+        if opened or lower == "but it's already opened!" then
+            return advance("inspect ready")
+        end
+        if absent or lower == "it's locked!" then
+            current.blocked = true
+            return advance("next bag")
+        end
+    elseif current.phase == "inspect" or current.phase == "verify" then
+        if lower == "there is nothing inside that." then
+            if current.phase == "verify" then return advance("sell") end
+            return onContents({})
+        end
+        if absent or lower:find("open it first before you can see", 1, true)
+            or lower:find("can't see inside", 1, true) or lower:find("can't look in", 1, true) then
+            current.blocked = true
+            return advance("next bag")
+        end
+        local outer, list = lower:match("^inside (.+) you see (.+)$")
+        if outer then
+            if api.normalize(outer) ~= current.bag.name then return stop("The game inspected a different container.") end
+            if current.phase == "verify" then return stop("The sale selector did not identify an empty container.") end
+            current.contents = list
+        elseif current.contents then
+            if not lower:match("^[a-z0-9]") or lower:match("^you ") or lower:match("^%*") then
+                return stop("The container listing was interrupted.")
+            end
+            current.contents = current.contents .. " " .. lower
+        end
+        if current.contents and #current.contents > 12000 then return stop("The container listing was too long.") end
+        if current.contents and current.contents:sub(-1) == "." then
+            local rows = contents(current.contents:sub(1, -2))
+            current.contents = nil
+            if not rows then return stop("Could not read the container listing.") end
+            return onContents(rows)
+        end
+    elseif current.phase == "extract" then
+        local item, outer = lower:match("^you remove (.+) from your (.+)%.$")
+        if item then
+            if api.normalize(outer) ~= current.bag.name or api.normalize(item) ~= current.item.name then
+                return stop("The game retrieved a different item. Check your inventory.")
+            end
+            local target = current.item
+            if not container(target) and not api.coins(target.name) then current.retrieved = target end
+            return advance("scan")
+        end
+        if lower:find("no room in your inventory", 1, true) or lower:find("too heavy", 1, true) then return stop(line) end
+        if absent or lower:match([[^i don't see any "]]) then
+            current.refused[current.item.name], current.blocked = true, true
+            return advance("scan")
+        end
+    elseif current.phase == "sale" then
+        local sold = lower:match("the merchant hands you .- for (.+)%.$")
+        if sold then
+            if api.normalize(sold) ~= current.item.name or api.broken(sold) or api.protected(sold) then
+                return stop("The merchant reported a different item. Check your inventory.")
+            end
+            if container(current.item) then current.bags = current.bags + 1 else current.sold = current.sold + 1 end
+            if api.sharedLoot then api.sharedLoot.remember("sale", current.item.name, current.saleWord) end
+            return advance("scan")
+        end
+        if absent or lower:find("sorry, not interested", 1, true) or lower:find("don't buy that", 1, true)
+            or lower:find("won't buy that", 1, true) or lower:find("need to unready that item", 1, true) then
+            say("Left " .. current.item.name .. ". " .. line)
+            current.refused[current.saleKey], current.blocked = true, true
+            return advance("scan")
+        end
+    end
+end
+
+local function tick()
+    local current = state
+    if not current then return end
+    if current.room ~= api.roomNumber() or current.character ~= api.character() then return stop("Room or character changed.") end
+    local now = getEpoch()
+    api.updateRoundtime(current, now)
+    if now < math.max(current.nextAt, current.delayUntil, current.gmcpReadyAt) then return end
+    if current.deadline then
+        if now >= current.deadline then stop("No confirmed reply to " .. current.phase .. ". Check your inventory.") end
+        return
+    end
+    if current.phase == "scan" then
+        current.rows, current.section, current.sawEquipped, current.count, current.nextBag, current.extraction = {}, nil, nil, 0, 1, nil
+        return issue("inventory", "inventory")
+    elseif current.phase == "next bag" then return inspectNext()
+    elseif current.phase == "inspect ready" then return issue("inspect", "look in " .. current.bagSelector)
+    elseif current.phase == "verify empty" then return issue("verify", "look in " .. current.bagSelector)
+    elseif current.phase == "sell" then return issue("sale", "shop haggle sell " .. current.saleSelector .. " confirm") end
+end
+
+function sellhunt.isRunning() return state ~= nil end
+sellhunt.stop = stop
+
+function sellhunt.command(action)
+    if action == "" then action = state and "stop" or "start" end
+    if action == "stop" then
+        if state then return stop("Stopped.") end
+        return say("Stopped.")
+    elseif action == "status" then
+        return say(state and ("%s. Sold %d item(s) and %d container(s)."):format(state.phase, state.sold, state.bags) or "Stopped.")
+    elseif action ~= "start" and action ~= "preview" then
+        return say("Use sellhunt start, stop, status, or preview. Start at a shop that buys loot.")
+    end
+    if state then return say("Already running. Use sellhunt stop.") end
+    if api.busy() then return say("Stop other item and combat scripts first.") end
+    local player, room = api.character(), api.roomNumber()
+    if not player or not room then return say("Wait for character and room data to load.") end
+    state = {
+        character = player, room = room, delayUntil = 0, gmcpReadyAt = 0,
+        nextAt = getEpoch() + 0.25, phase = "scan", preview = action == "preview",
+        handlers = {}, refused = {}, sold = 0, bags = 0,
+    }
+    local current = state
+    current.trigger = tempRegexTrigger([[^(.+)$]], function()
+        if state == current then observe(matches[2]:match("^[%s%c]*(.-)[%s%c]*$")) end
+    end)
+    local function handler(event, callback)
+        current.handlers[#current.handlers + 1] = registerAnonymousEventHandler(event, callback)
+    end
+    handler("sysDisconnectionEvent", function() stop("Disconnected.") end)
+    handler("gmcp.Room.Info", function()
+        if current.room ~= api.roomNumber() then stop("Room changed.") end
+    end)
+    handler("gmcp.Char.Status", function()
+        if current.character ~= api.character() then stop("Character changed.") end
+    end)
+    handler("sysDataSendRequest", function(_, command)
+        if not current.sending then
+            stop("Another command was sent. Start again to rescan the containers.")
+        end
+    end)
+    current.timer = tempTimer(0.25, tick, true)
+    say(current.preview and "Reading top-level loot containers." or "Checking containers before haggling.")
+end
+
+return sellhunt
