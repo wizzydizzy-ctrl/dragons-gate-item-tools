@@ -6,6 +6,7 @@ local containerWords = {
     bag = true, sack = true, pouch = true, beltpouch = true, chest = true, coffer = true,
     box = true, strongbox = true, satchel = true, ["carry-all"] = true,
 }
+local replyPace = 0.25
 local readOnlyReports = {
     inventory = true, inv = true, i = true, skill = true, skills = true, tac = true,
     stat = true, status = true, delay = true, time = true, info = true, who = true,
@@ -91,7 +92,7 @@ local function stop(reason)
 end
 
 local function advance(phase)
-    state.phase, state.deadline, state.nextAt = phase, nil, getEpoch() + 0.4
+    state.phase, state.deadline, state.nextAt = phase, nil, getEpoch() + replyPace
 end
 
 local function issue(phase, command)
@@ -129,6 +130,31 @@ local function inspectBag(bag)
     return true
 end
 
+local function saleWords(item)
+    local current = state
+    local misses = current.saleMisses[item.name] or {}
+    local words = api.selectors(item.name, true)
+    local candidates = {}
+    for _, word in ipairs(words) do
+        if not misses[word] then candidates[#candidates + 1] = word end
+    end
+    return candidates
+end
+
+local function prepareSale(item, uniqueCarried)
+    local current = state
+    local selector, key = select(current.rows, item, saleWords(item), true, not container(item), uniqueCarried)
+    if not selector then return false end
+    current.item, current.saleSelector, current.saleWord = item, selector, key
+    if container(item) and selector ~= current.bagSelector then
+        current.bagSelector = selector
+        advance("verify empty")
+    else
+        advance("sell")
+    end
+    return true
+end
+
 local function inspectNext()
     local current = state
     if current.verifyBag then
@@ -160,7 +186,7 @@ local function inspectNext()
             end
         end
         current.bag, current.bagSelector = job.bag, job.bagSelector
-        current.item, current.sourceWord = job.item, job.word
+        current.item = job.item
         return issue("extract", "get " .. job.selector .. " from " .. job.bagSelector)
     end
     if current.blocked then return stop("Finished. Some contents or containers could not be sold safely.") end
@@ -178,13 +204,8 @@ onContents = function(rows)
     if #rows == 0 then
         local key = "empty:" .. current.bag.name
         if not current.refused[key] then
-            current.item, current.saleKey = current.bag, key
-            current.saleSelector, current.saleWord = select(current.rows, current.bag, api.selectors(current.bag.name, true), true, false)
-            if current.saleSelector == current.bagSelector then return advance("sell") end
-            if current.saleSelector then
-                current.bagSelector = current.saleSelector
-                return advance("verify empty")
-            end
+            current.saleKey = key
+            if prepareSale(current.bag) then return end
         end
         current.blocked = true
     else
@@ -194,9 +215,9 @@ onContents = function(rows)
             if not item.broken and not api.protected(item.name) and not current.refused[item.name]
                 and (current.count < 25 or api.coins(item.name)) then
                 local words = container(item) and { containerWord(item.name) } or api.selectors(item.name, false)
-                local selector, word = select(rows, item, words, false, false)
+                local selector = select(rows, item, words, false, false)
                 if selector and (not current.extraction or container(current.extraction.item) and not container(item)) then
-                    current.extraction = { bag = current.bag, bagSelector = current.bagSelector, item = item, selector = selector, word = word }
+                    current.extraction = { bag = current.bag, bagSelector = current.bagSelector, item = item, selector = selector }
                 end
             end
         end
@@ -205,7 +226,7 @@ onContents = function(rows)
     advance("next bag")
 end
 
-local function confirmedExtraction()
+local function confirmedExtraction(receipt)
     local current = state
     local target = current.item
     local name = current.bag.name
@@ -224,18 +245,26 @@ local function confirmedExtraction()
     if api.coins(target.name) then return inspectAgain() end
     if container(target) then
         current.contentsByBag[target.name] = nil
+        local item = inventoryRow(receipt, false)
+        current.rows[#current.rows + 1] = item
+        -- A nested container can change inventory order. Use the snapshot only if
+        -- its normal selector identifies one object everywhere in the inventory.
+        local noun = containerWord(item.name)
+        local outerNoun = containerWord(name)
+        if select(current.rows, item, { noun }, false, false, true) == noun
+            and select(current.rows, item, { noun }, true, false, true) == noun
+            and select(current.rows, current.bag, { outerNoun }, false, false, true) == outerNoun
+            and select(current.rows, current.bag, { outerNoun }, true, false, true) == outerNoun then
+            current.count = current.count + 1
+            return inspectAgain()
+        end
         return advance("scan")
     end
     local item = { name = target.name, quantity = 1 }
     current.rows[#current.rows + 1] = item
     current.count = current.count + 1
-    local words = api.selectors(item.name, true)
-    local selector, word = select(current.rows, item, words, true, true, true)
-    if selector then
-        current.item, current.saleKey = item, item.name
-        current.saleSelector, current.saleWord = selector, word
-        return advance("sell")
-    end
+    current.saleKey = item.name
+    if prepareSale(item, true) then return end
     -- Extraction can reorder matching inventory entries. Scan before using a numbered selector.
     current.retrieved = target
     advance("scan")
@@ -256,11 +285,9 @@ local function observeInventory(line, lower)
                 if not row.equipped and not row.broken and row.name == item.name then chosen = row; break end
             end
             if not chosen then return stop("The retrieved item was missing from the new inventory.") end
-            local words = api.selectors(item.name, true)
-            current.item, current.saleKey = chosen, item.name
-            current.saleSelector, current.saleWord = select(current.rows, chosen, words, true, true)
+            current.saleKey = item.name
             current.retrieved = nil
-            if current.saleSelector then return advance("sell") end
+            if prepareSale(chosen) then return end
             current.refused[item.name], current.blocked = true, true
             say("Left " .. item.name .. " in inventory. No safe sale selector.")
         end
@@ -343,7 +370,7 @@ local function observe(line)
             if api.normalize(outer) ~= current.bag.name or not sameLootItem(api.normalize(item), current.item.name) then
                 return stop("The game retrieved a different item. Check your inventory.")
             end
-            return confirmedExtraction()
+            return confirmedExtraction(item)
         end
         if lower:find("no room in your inventory", 1, true) or lower:find("too heavy", 1, true) then return stop(line) end
         if absent or lower:match([[^i don't see any "]]) then
@@ -368,6 +395,13 @@ local function observe(line)
             current.count = current.count - 1
             if container(current.item) then current.contentsByBag[current.item.name] = nil end
             return inspectAgain()
+        end
+        if absent then
+            local name, word = current.item.name, current.saleWord
+            current.saleMisses[name] = current.saleMisses[name] or {}
+            current.saleMisses[name][word] = true
+            if api.sharedLoot and api.sharedLoot.reject then api.sharedLoot.reject("sale", name, word) end
+            if prepareSale(current.item) then return end
         end
         if absent or lower:find("sorry, not interested", 1, true) or lower:find("don't buy that", 1, true)
             or lower:find("won't buy that", 1, true) or lower:find("need to unready that item", 1, true) then
@@ -420,7 +454,7 @@ function sellhunt.command(action)
     state = {
         character = player, room = room, delayUntil = 0, gmcpReadyAt = 0,
         nextAt = getEpoch() + 0.25, phase = "scan", preview = action == "preview",
-        handlers = {}, refused = {}, contentsByBag = {}, sold = 0, bags = 0,
+        handlers = {}, refused = {}, saleMisses = {}, contentsByBag = {}, sold = 0, bags = 0,
     }
     local current = state
     current.trigger = tempRegexTrigger([[^(.+)$]], function()

@@ -60,6 +60,8 @@ sellhunt stop
 
 Stop TheHunt and go to a shop that buys loot. `sellhunt` reads your carried containers as they are now, including bags packed in an earlier session. It opens loot containers, retrieves their contents one at a time, and waits for each merchant reply. As it brings nested containers out, it reads and empties them too. It haggles a container only after the game reports that it is empty. It leaves backpacks, equipped gear, broken items, and containers it cannot safely empty. Loose items that were already in your inventory are outside this sale. If a merchant refuses an item after it has been unpacked, it stays in your inventory. `sellhunt preview` lists the visible contents of open, top-level containers without unpacking them.
 
+SellHunt tries another safe keyword when the game cannot find the item, and saves sale keywords after a merchant confirms them. It refreshes inventory after unpacking a nested container if the move can change a numbered selector.
+
 ## Status and updates
 
 All three commands support `status`, `help`, `check`, `update`, and `rollback`. They update the same package. Stop any active pickup or sale before updating. The update verifies the release archive before installing it. If a verified earlier release was saved during an update, you can restore it with `rollback`.

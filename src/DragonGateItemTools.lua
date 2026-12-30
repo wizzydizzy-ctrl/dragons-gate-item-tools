@@ -94,6 +94,10 @@ local function selectors(name, selling, includeRejected)
     end
     if selling then
         addEvidence(row.shop)
+        -- Keep exact merchant selectors that were confirmed in game.
+        for _, exact in ipairs(row.shopExact or {}) do
+            if exact:match("^[a-z][a-z0-9'-]+$") then add(exact) end
+        end
     else
         for _, word in ipairs(row.groundExact or {}) do add(word) end
     end
