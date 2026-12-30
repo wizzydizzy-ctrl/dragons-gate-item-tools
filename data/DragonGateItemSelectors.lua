@@ -238,6 +238,7 @@ return {
     ["jerky"] = { food = true },
     ["large barrel of water"] = { ground = { "barr" } },
     ["large blackberry glazed rainbow trout"] = { food = true },
+    ["large blood spinel"] = { container = { "spinel" }, shop = { "spinel" }, shopRecheck = { spinel = true } },
     ["large bright orange pumpkin"] = { food = true },
     ["large bright red strawberry"] = { food = true },
     ["large brown potato"] = { food = true },
