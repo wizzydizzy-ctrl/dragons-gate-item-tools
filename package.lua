@@ -155,7 +155,10 @@ if lfs.attributes(localValues, "mode") == "file" then
     end
 end
 if not (DGSharedLootWords and DGSharedLootWords.rejected) then DGSharedLootWords = config.sharedLoot() end
-config.engine(catalog, config.version, DGSharedLootWords, lootValues, config.statusBox, config.sellhunt, config.abbreviate)
+local client = config.client
+config.engine(catalog, config.version, DGSharedLootWords, lootValues,
+    client.call("statusBox", config.statusBox), config.sellhunt, client.call("abbreviate", config.abbreviate),
+    client.fields("game", config.game))
 local tools = DGItemTools
 tools.lootCatalog = { selectors = catalog, values = lootValues }
 local settings = readJSON("settings.json")
@@ -166,4 +169,4 @@ function tools.saveHaggle()
     end
 end
 tools.package = package
-tools.release = makeUpdater(package, digest)
+tools.release = client.updater(package, makeUpdater, digest)

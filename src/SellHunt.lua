@@ -27,7 +27,7 @@ end
 local function inventoryRow(label, equipped, line)
     return {
         name = api.normalize(label), equipped = equipped, broken = api.broken(line or label),
-        quantity = tonumber(label:match("^%s*(%d+)%s+")) or 1,
+        quantity = api.game and api.game.quantity(label) or tonumber(label:match("^%s*(%d+)%s+")) or 1,
         closed = label:lower():match("%f[%a]closed%f[%A]") ~= nil,
     }
 end
@@ -341,7 +341,7 @@ local function observeInventory(line, lower)
         end
         return advance("next bag")
     end
-    local label = current.section and line:match("^(.-)%s+%[[%d.]+%s+lbs?%]")
+    local label = current.section and (api.game and api.game.inventoryLabel(line) or line:match("^(.-)%s+%[[%d.]+%s+lbs?%]"))
     if label then
         local row = inventoryRow(label, current.section == "equipped", line)
         current.rows[#current.rows + 1] = row

@@ -78,6 +78,8 @@ sellall status
 
 Legacy aliases `pickroom` and `sellcarried` remain available for existing triggers.
 
+With [Dragon’s Gate Core](https://github.com/wizzydizzy-ctrl/dragons-gate-core) installed, `dgcore status` includes this package and `dgcore update` updates it along with the other installed automations.
+
 ## Build from source
 
 ```sh

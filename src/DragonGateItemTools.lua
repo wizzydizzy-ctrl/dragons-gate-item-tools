@@ -4,7 +4,7 @@
 -- A trigger can call expandAlias("getall") or expandAlias("sellall start").
 -- Room pickup leaves food on the ground.
 -- Sales are limited to the initial carried inventory. Backpacks, equipped gear, and broken items are protected.
-local catalog, version, sharedLoot, lootValues, statusBox, makeSellHunt, abbreviate = ...
+local catalog, version, sharedLoot, lootValues, statusBox, makeSellHunt, abbreviate, game = ...
 if not catalog then
     local directory = assert(debug.getinfo(1, "S").source:match("^@(.*/)"))
     catalog = assert(loadfile(directory .. "DragonGateItemSelectors.lua"))()
@@ -236,6 +236,7 @@ local function acknowledgeItem(state, name)
 end
 
 local function ordinal(number, key)
+    if game then return game.numbered(key, number) end
     if number == 1 then return key end
     return number .. " " .. key
 end
@@ -419,11 +420,11 @@ local function observeInventory(state, line)
         return
     end
     if not state.section then return end
-    local label = line:match("^(.-)%s+%[[%d.]+%s+lbs?%]")
+    local label = game and game.inventoryLabel(line) or line:match("^(.-)%s+%[[%d.]+%s+lbs?%]")
     if not label then return end
     local name = normalize(label)
     if not state.selling then
-        state.inventoryCount = state.inventoryCount + (tonumber(label:match("^(%d+)%s+")) or 1)
+        state.inventoryCount = state.inventoryCount + (game and game.quantity(label) or tonumber(label:match("^%s*(%d+)%s+")) or 1)
         return
     end
     if state.section == "equipped" then
@@ -550,6 +551,7 @@ local function activeCombat()
 end
 
 local sellhunt = makeSellHunt and makeSellHunt({
+    game = game,
     say = say, normalize = normalize, broken = broken, protected = protected, coins = coins,
     selectors = selectors, matchesSelector = matchesSelector, ordinal = ordinal, sharedLoot = sharedLoot,
     character = character, roomNumber = roomNumber, updateRoundtime = updateRoundtime,
@@ -667,6 +669,11 @@ end
 
 function tools.isRunning()
     return running ~= nil or sellhunt and sellhunt.isRunning() or false
+end
+
+function tools.activeMode()
+    if running then return running.selling and "sellall" or "getall" end
+    if sellhunt and sellhunt.isRunning() then return "sellhunt" end
 end
 
 function tools.dispose()
