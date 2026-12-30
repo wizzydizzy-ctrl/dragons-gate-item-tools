@@ -4,7 +4,7 @@
 -- A trigger can call expandAlias("getall") or expandAlias("sellall start").
 -- Room pickup leaves food on the ground.
 -- Sales are limited to the initial carried inventory. Backpacks, equipped gear, and broken items are protected.
-local catalog, version, sharedLoot, lootValues, statusBox, makeSellHunt = ...
+local catalog, version, sharedLoot, lootValues, statusBox, makeSellHunt, abbreviate = ...
 if not catalog then
     local directory = assert(debug.getinfo(1, "S").source:match("^@(.*/)"))
     catalog = assert(loadfile(directory .. "DragonGateItemSelectors.lua"))()
@@ -607,8 +607,18 @@ local function start(selling, preview)
     tick()
 end
 
+local itemCommands = "start stop status/stats help check update rollback preview"
+local saleArguments = { haggle = "on off" }
+
 function tools.command(mode, action)
-    action = (action or ""):lower():match("^%s*(.-)%s*$")
+    local selling = mode == "sellall" or mode == "sellcarried"
+    if abbreviate then
+        local problem
+        action, problem = abbreviate(action, selling and (itemCommands .. " haggle/haggling") or itemCommands, saleArguments)
+        if problem then return say(problem) end
+    else
+        action = (action or ""):lower():match("^%s*(.-)%s*$")
+    end
     if mode == "sellhunt" and sellhunt then
         if tools.release then
             if action == "check" or action == "update" then return tools.release.fetch(action) end
@@ -616,7 +626,6 @@ function tools.command(mode, action)
         end
         return sellhunt.command(action)
     end
-    local selling = mode == "sellall" or mode == "sellcarried"
     if action == "" then action = running and running.selling == selling and "stop" or "start" end
     if action == "stop" then
         if running and running.selling == selling then return stop("Stopped.") end

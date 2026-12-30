@@ -18,6 +18,8 @@ lua installPackage("https://github.com/wizzydizzy-ctrl/dragons-gate-item-tools/r
 
 ## Pick up room loot
 
+After the script name, use a unique prefix of at least three letters or a singular or plural form. For example, try `sellall hag on`, `sellhunt pre`, or `getall upd`. Ambiguous prefixes list the available choices.
+
 ```text
 getall
 getall status
