@@ -144,6 +144,7 @@ return {
     ["dirty burlap sack"] = { container = { "sack" }, ground = { "sack" }, shop = { "sack" } },
     ["dirty cloth pouch"] = { ground = { "pouch" } },
     ["dirty doeskin sack"] = { ground = { "sack" } },
+    ["dirty iron chest"] = { ground = { "chest" } },
     ["dirty leopardskin bag"] = { ground = { "bag" } },
     ["dirty lionskin pouch"] = { ground = { "pouch" } },
     ["dirty oak-handled spade"] = { shop = { "spade" }, ground = { "spade", "oak-handled" } },
