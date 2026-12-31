@@ -3,7 +3,7 @@ local api = ...
 local sellhunt = {}
 local state
 local containerWords = {
-    bag = true, sack = true, pouch = true, beltpouch = true, chest = true, coffer = true,
+    basket = true, knapsack = true, bag = true, sack = true, pouch = true, beltpouch = true, chest = true, coffer = true,
     box = true, strongbox = true, satchel = true, ["carry-all"] = true,
 }
 local replyPace = 0.25
