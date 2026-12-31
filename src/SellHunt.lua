@@ -51,7 +51,8 @@ local function select(rows, target, words, selling, allowEquippedOffset, uniqueC
     for _, word in ipairs(words) do
         local count, safe, targetCount = 0, true
         for _, row in ipairs(rows) do
-            if row == target or api.matchesSelector(row.name, word, selling, unpacking) then
+            local equippedTarget = row.equipped and not row.broken and not api.protected(row.name) and target.name
+            if row == target or api.matchesSelector(row.name, word, selling, unpacking, equippedTarget) then
                 if api.protected(row.name) or row.broken or (row.equipped and not allowEquippedOffset)
                     or (uniqueCarried and not row.equipped and row ~= target) then
                     safe = false
@@ -508,7 +509,8 @@ local function observe(line)
             end
             if prepareSale(current.item) then return end
         end
-        if absent or lower:find("sorry, not interested", 1, true) or lower:find("don't buy that", 1, true)
+        if absent or lower:find("that's not worth anything to me.", 1, true) == 1
+            or lower:find("sorry, not interested", 1, true) or lower:find("don't buy that", 1, true)
             or lower:find("won't buy that", 1, true) or lower:find("need to unready that item", 1, true) then
             say("Left " .. current.item.name .. ". " .. line)
             current.refused[current.saleKey], current.blocked = true, true

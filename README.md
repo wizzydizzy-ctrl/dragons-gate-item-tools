@@ -45,7 +45,7 @@ sellall stop
 
 Stay present and able to respond while using Item Tools. See the [Dragon’s Gate Rules of Conduct](https://dragons-gate.com/legal/rules/).
 
-Pickup words are shared with compatible packages in this Mudlet profile. Merchant sale words are remembered separately. Known room loot is sorted by base value after coins.
+SellAll, GetAll and SellHunt use one loot table. TheHunt and GrindTurning read the same table when Item Tools is installed. Pickup, drop and sale words have separate entries because the game can accept different words for the same item. Run `sellall update` once to update the shared table. Known room loot is sorted by base value after coins.
 
 Known failed words are skipped in later sessions. Capacity, weight, and merchant refusals leave the word lists alone.
 

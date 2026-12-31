@@ -10,7 +10,11 @@ if not catalog then
     catalog = assert(loadfile(directory .. "DragonGateItemSelectors.lua"))()
 end
 
-local tools = { version = version or "1.1.0", haggle = not DGItemTools or DGItemTools.haggle ~= false }
+local tools = {
+    version = version or "1.1.0", haggle = not DGItemTools or DGItemTools.haggle ~= false,
+    -- Export the same references used by GetAll, SellAll and SellHunt.
+    lootCatalog = { selectors = catalog, values = lootValues },
+}
 local running
 local notBefore = 0
 local preposition = { of = true, ["in"] = true, ["for"] = true, with = true, from = true, on = true, ["and"] = true }
@@ -257,6 +261,10 @@ local function selectNext(state)
             else
                 local key = item.candidates[item.next]
                 item.next = item.next + 1
+                if item.missingWords and item.missingWords[key] then
+                    item.reason = item.missingWords[key]
+                    return
+                end
                 local row = catalog[item.name]
                 local recheck = state.selling and row and row.shopRecheck and row.shopRecheck[key]
                 if not recheck and sharedLoot and sharedLoot.rejected
@@ -301,7 +309,14 @@ local function addItems(state, text)
     end
 end
 
-local function matchesSelector(name, key, selling, unpacking)
+local function matchesSelector(name, key, selling, unpacking, saleTarget)
+    -- Only confirmed item pairs can rule out a prefix on ordinary equipped gear.
+    -- Callers never pass a target for checks against broken items or backpacks.
+    local row = selling and saleTarget and catalog[saleTarget]
+    local exceptions = row and row.shopPrefixExceptions and row.shopPrefixExceptions[key]
+    if exceptions and exceptions[name] and not (" " .. name .. " "):find(" " .. key .. " ", 1, true) then
+        return false
+    end
     -- The game can also treat a whole word as an abbreviation for another item.
     for _, word in ipairs(wordsIn(name)) do
         if word:sub(1, #key) == key then return true end
@@ -317,16 +332,16 @@ local function inWetBar(state)
     return not state.selling and (state.room == 1776 or state.roomTitle == "[Haunted House, Wet Bar]")
 end
 
-local function safeSelector(state, key)
+local function safeSelector(state, key, targetName)
     if inWetBar(state) and (("bar"):sub(1, #key) == key or ("wet"):sub(1, #key) == key) then return false end
     for name in pairs(state.protectedNames) do
         if matchesSelector(name, key, state.selling) then return false end
     end
-    if not state.selling or state.equippedOffsets[key] ~= nil then return true end
+    if not state.selling then return true end
 
     local offset = 0
     for _, name in ipairs(state.equipped) do
-        if matchesSelector(name, key, true) then
+        if matchesSelector(name, key, true, false, targetName) then
             -- Only skip equipped matches with a whole matching word.
             if not (" " .. name .. " "):find(" " .. key .. " ", 1, true) then return false end
             offset = offset + 1
@@ -366,10 +381,15 @@ local function nextSaleInspection(state)
         recovery.next = recovery.next + 1
         if not state.tried[selector] then return selector end
     end
-    -- A missing ordinal is not evidence against the keyword itself.
-    if recovery.missing and recovery.count == 1 and not recovery.found
-        and sharedLoot and sharedLoot.reject and not state.interleaved then
-        sharedLoot.reject("sale", state.target.name, state.word)
+    -- A sale elsewhere in the list resets ordinals. It cannot make a word appear
+    -- if every inspected position was missing. Keep ambiguous misses local to this run.
+    if recovery.missing and not recovery.sawItem and not state.interleaved then
+        local item = state.target
+        item.missingWords = item.missingWords or {}
+        item.missingWords[state.word] = recovery.reason
+        if recovery.count == 1 and sharedLoot and sharedLoot.reject then
+            sharedLoot.reject("sale", item.name, state.word)
+        end
     end
     cleanupSelection(state, recovery.reason)
 end
@@ -385,8 +405,9 @@ local function observeSaleInspection(state, lower, missing)
     if not label and not missing then return end
     local recovery = state.saleRecovery
     state.phase, state.deadline = "recoverSale", nil
-    if not label or normalize(label) ~= state.target.name then return end
-    recovery.found = true
+    if not label then return end
+    recovery.sawItem = true
+    if normalize(label) ~= state.target.name then return end
     if broken(label) or protected(state.target.name) or state.protectedNames[state.target.name] then return end
     -- An identical display name does not identify which copy is equipped.
     for _, equipped in ipairs(state.equipped) do
@@ -416,7 +437,7 @@ local function plan(state)
         else
             item.candidates = {}
             for _, key in ipairs(selectors(item.name, state.selling)) do
-                if safeSelector(state, key) then
+                if safeSelector(state, key, item.name) then
                     item.candidates[#item.candidates + 1] = key
                 end
             end
@@ -545,6 +566,7 @@ local function observeResult(state, line)
         if lower == "you need to unready that item so i can look at it." then
             return recoverSale(state, "merchant selected readied gear")
         end
+        if lower:find("that's not worth anything to me.", 1, true) == 1 then return declineSale(state) end
         if lower:find("sorry, not interested", 1, true) or lower:find("don't buy that", 1, true)
             or lower:find("won't buy that", 1, true) then
             if state.saleRecovery then return declineSale(state) end

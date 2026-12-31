@@ -160,7 +160,6 @@ config.engine(catalog, config.version, DGSharedLootWords, lootValues,
     client.call("statusBox", config.statusBox), config.sellhunt, client.call("abbreviate", config.abbreviate),
     client.fields("game", config.game))
 local tools = DGItemTools
-tools.lootCatalog = { selectors = catalog, values = lootValues }
 local settings = readJSON("settings.json")
 if type(settings.haggle) == "boolean" then tools.haggle = settings.haggle end
 function tools.saveHaggle()
