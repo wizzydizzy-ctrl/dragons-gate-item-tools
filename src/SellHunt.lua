@@ -33,8 +33,11 @@ local function container(item)
 end
 
 local function inventoryRow(label, equipped, line)
+    local name = api.normalize(label)
+    local locked = containerWords[containerWord(name)] and name:match("^locked%s+(.+)$")
     return {
-        name = api.normalize(label), equipped = equipped, broken = api.broken(line or label),
+        name = locked and api.normalize(locked) or name,
+        equipped = equipped, broken = api.broken(line or label), locked = locked ~= nil,
         quantity = api.game and api.game.quantity(label) or tonumber(label:match("^%s*(%d+)%s+")) or 1,
         closed = label:lower():match("%f[%a]closed%f[%A]") ~= nil,
     }
@@ -146,6 +149,12 @@ local function advance(phase)
     state.phase, state.deadline, state.nextAt = phase, nil, getEpoch() + replyPace
 end
 
+local function skipLocked(bag)
+    local current = state
+    if not current.left[bag.name] then say("Skipping locked " .. bag.name .. ".") end
+    current.left[bag.name], current.blocked = true, true
+end
+
 local function issue(phase, command)
     state.phase, state.deadline = phase, getEpoch() + (phase == "sale" and 18 or 8)
     state.sending = true
@@ -171,6 +180,10 @@ local onContents
 local function inspectBag(bag)
     local current = state
     if bag.equipped or bag.broken or not container(bag) then return false end
+    if bag.locked or (bag.closed and current.lockedBags[bag.name]) then
+        skipLocked(bag)
+        return false
+    end
     local selector = containerSelector(current.rows, bag)
     if not selector then current.blocked = true; return false end
     current.bag, current.bagSelector = bag, selector
@@ -267,7 +280,9 @@ onContents = function(rows)
         if uniqueBag(current.bag.name) then current.contentsByBag[current.bag.name] = rows end
         -- Sell any verified empty top-level wrapper first to free a slot for deeper nesting.
         for _, item in ipairs(rows) do
-            if not item.broken and not api.protected(item.name) and not current.refused[item.name]
+            if not item.broken and container(item) and (item.locked or (item.closed and current.lockedBags[item.name])) then
+                skipLocked(item)
+            elseif not item.broken and not api.protected(item.name) and not current.refused[item.name]
                 and (current.count < 25 or api.coins(item.name)) then
                 local words = container(item) and { containerWord(item.name) } or api.unpackSelectors(item.name)
                 local selector = select(rows, item, words, false, false, false, true)
@@ -398,6 +413,14 @@ local function observe(line)
     end
     local absent = lower == "i don't see what you are referring to." or lower:match('^i see no "')
         or lower:match([[^you don't have "]]) or lower:match('^you have no "')
+    if (current.phase == "open" or current.phase == "inspect" or current.phase == "verify" or current.phase == "extract")
+        and (lower:match("^it's locked[.!]?$") or lower:match("^it is locked[.!]?$")) then
+        current.bag.locked, current.contents = true, nil
+        local name = current.bag.name
+        current.lockedBags[name], current.contentsByBag[name] = true, nil
+        skipLocked(current.bag)
+        return advance(current.phase == "extract" and "scan" or "next bag")
+    end
     if current.phase == "open" then
         local opened = lower:match("^you open (.+)%.$")
         if opened and api.normalize(opened) ~= current.bag.name then return stop("The game opened a different container.") end
@@ -405,7 +428,7 @@ local function observe(line)
             current.bag.closed = false
             return advance("inspect ready")
         end
-        if absent or lower == "it's locked!" then
+        if absent then
             current.blocked = true
             return advance("next bag")
         end
@@ -440,7 +463,7 @@ local function observe(line)
     elseif current.phase == "extract" then
         local item, outer = lower:match("^you remove (.+) from your (.+)%.$")
         if item then
-            if api.normalize(outer) ~= current.bag.name or not sameLootItem(api.normalize(item), current.item.name) then
+            if api.normalize(outer) ~= current.bag.name or not sameLootItem(inventoryRow(item, false).name, current.item.name) then
                 return stop("The game retrieved a different item. Check your inventory.")
             end
             return confirmedExtraction(item)
@@ -576,7 +599,7 @@ function sellhunt.command(action)
     state = {
         character = player, room = room, delayUntil = 0, gmcpReadyAt = 0,
         startedAt = now, nextAt = now + 0.25, phase = "scan", preview = action == "preview",
-        handlers = {}, refused = {}, saleMisses = {}, contentsByBag = {}, sold = 0, bags = 0,
+        handlers = {}, refused = {}, saleMisses = {}, contentsByBag = {}, lockedBags = {}, sold = 0, bags = 0,
         gold = 0, silver = 0, copper = 0, unknownPayouts = 0, left = {},
     }
     local current = state

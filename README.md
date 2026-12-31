@@ -61,6 +61,8 @@ sellhunt stop
 
 Stop TheHunt and go to a shop that buys loot. `sellhunt` reads your carried containers as they are now, including bags packed in an earlier session. It opens loot containers, retrieves their contents one at a time, and waits for each merchant reply. As it brings nested containers out, it reads and empties them too. It haggles a container only after the game reports that it is empty. It leaves backpacks, equipped gear, broken items, and containers it cannot safely empty. Loose items that were already in your inventory are outside this sale. If a merchant refuses an item after it has been unpacked, it stays in your inventory. `sellhunt preview` lists the visible contents of open, top-level containers without unpacking them.
 
+If a container is locked, SellHunt skips it, continues with the remaining loot, and lists the locked container in its summary. A locked container that was already unpacked stays in your inventory.
+
 SellHunt tries another safe keyword when the game cannot find the item, and saves sale keywords after a merchant confirms them. It refreshes inventory after unpacking a nested container if the move can change a numbered selector.
 
 When the run ends, the SellHunt summary shows merchant proceeds, items and containers sold, elapsed time, and known items left behind. Coins unpacked from bags are reported separately from sales.
