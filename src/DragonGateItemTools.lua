@@ -450,6 +450,14 @@ local function plan(state)
             state.protectedNames[item.name] = true
         end
     end
+    if state.huntSale and not state.deferred and sellhunt.hasDeposits(state.character) then
+        -- A ledger alone never authorizes selling unrelated loose gear.
+        state.deferred, state.items = true, {}
+        if state.section == "carried" and state.sawEquipped and not state.inventoryDirty then
+            state.initialInventory = state.inventoryLines
+        end
+        return finish()
+    end
     if state.huntSale and not state.deferred then
         return stop("SellHunt. No carried loot containers. Loose inventory left alone.")
     end

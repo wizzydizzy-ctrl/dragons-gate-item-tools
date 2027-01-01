@@ -22,6 +22,7 @@ def main(archive, core=None):
         runtime = Path(profile) / "DragonGateItemTools.lua"
         runtime.write_text(script, encoding="utf-8")
         (Path(profile) / "DragonGateItemToolsData").mkdir(parents=True)
+        (Path(profile) / "DragonGateCoreData").mkdir()
         subprocess.run([os.environ.get("LUA", "lua"), Path(__file__).with_name("sellall.lua"),
                         runtime, profile], check=True)
 

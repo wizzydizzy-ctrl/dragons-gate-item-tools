@@ -46,6 +46,7 @@ local function inventoryRow(label, equipped, line)
     return {
         name = locked and api.normalize(locked) or name,
         equipped = equipped, broken = api.broken(line or label), locked = locked ~= nil,
+        packOpen = label:lower():match("%f[%a]open%f[%A]") ~= nil,
         quantity = api.game and api.game.quantity(label) or tonumber(label:match("^%s*(%d+)%s+")) or 1,
         closed = label:lower():match("%f[%a]closed%f[%A]") ~= nil,
     }
@@ -124,6 +125,7 @@ local function report(current, reason, finished)
             if #info[2] > 0 then rows[#rows + 1] = { info[1], table.concat(info[2], ", "), "yellow" } end
         end
     end
+    if current.fromBackpacks then rows[#rows + 1] = { "Retrieved from backpacks", current.fromBackpacks } end
     if current.loose > 0 then rows[#rows + 1] = { "Loose items sold first", current.loose } end
     if current.trips > 0 then
         rows[#rows + 1] = { "Locks opened", current.unlocked }
@@ -281,6 +283,119 @@ local function prepareSale(item, uniqueCarried)
     return true
 end
 
+-- Search only recorded destinations. Re-read every matching copy before
+-- each extraction so moving identical backpacks cannot redirect a sale.
+local function backpackBook(player)
+    local api = DGCore and DGCore.modules and DGCore.modules.huntPacks
+    local book = api and api.load(player)
+    if book and book:pending() then return book, api end
+end
+
+function sellhunt.hasDeposits(player)
+    return backpackBook(player) ~= nil
+end
+
+local function scanBackpacks(c)
+    if not c.book or not c.book:pending() or c.skipPacks then return false end
+    local count = 0
+    for _,row in ipairs(c.rows) do count = count + row.quantity end
+    if count >= 24 and not c.preview then
+        say("Keeping one inventory slot free. Make room and run sellhunt again.")
+        c.blocked, c.skipPacks = true,true
+        return false
+    end
+    c.packList, c.packContents = {}, {}
+    for _,job in ipairs(c.packApi.list(c.rows)) do
+        local info = c.book.data[job.name]
+        if info and job.copies==info.copies and next(info.loot) then c.packList[#c.packList+1] = job end
+    end
+    if #c.packList == 0 then
+        say("Backpack missing, closed or changed. Check your backpacks and retry.")
+        c.blocked, c.skipPacks = true,true
+        return false
+    end
+    c.packIndex = 0
+    advance("pack next")
+    return true
+end
+
+local function packWord(c,job,name)
+    local group = c.packContents[job.name]
+    if group[name] ~= 1 or not c.packApi.allowed(name) or c.packMiss[name] or c.refused[name]
+        or api.broken(name) or api.protected(name) then return end
+    for _,p in pairs(c.book.data) do if p.base[name] then return end end
+    for _,row in ipairs(c.rows) do if row.name == name then return end end
+    local choices = api.unpackSelectors(name)
+    if container({name=name}) then table.insert(choices,1,containerWord(name)) end
+    for _,word in ipairs(choices) do
+        local safe = word:match("^[a-z][a-z0-9'-]*$") and word~="backpack"
+        for other in pairs(job.items) do
+            if other~=name and api.matchesSelector(other,word,false,true) then safe=false; break end
+        end
+        if safe then return word end
+    end
+end
+
+local function nextPack(c)
+    c.packIndex = c.packIndex+1
+    local job = c.packList[c.packIndex]
+    if job then
+        c.pack = job
+        return issue("pack inspect","look in "..job.selector)
+    end
+    for _,dest in ipairs(c.packList) do
+        for name in pairs(dest.items) do
+            if c.book.data[dest.name].loot[name] then
+                local word = packWord(c,dest,name)
+                if word then
+                    if c.preview then say("Confirmed hunt loot in "..dest.selector.." - "..name)
+                    else
+                        c.pack, dest.item = dest, name
+                        return issue("pack extract","get "..word.." from "..dest.selector)
+                    end
+                end
+            end
+        end
+    end
+    if not c.preview then
+        c.blocked = true
+        say("Some recorded loot is absent or ambiguous. Skipping those entries.")
+    end
+    c.skipPacks = true
+    return advance("next bag")
+end
+
+local function packReply(c,line)
+    local job = c.pack
+    if c.phase == "pack inspect" then
+        local rows = c.packApi.contents(job,line)
+        if rows==false then return stop("Could not verify backpack contents. No extraction attempted.") end
+        if rows then
+            job.items = rows
+            c.packApi.merge(c.packContents,job,rows)
+            return advance("pack next")
+        end
+    elseif c.phase == "pack extract" then
+        local ok = c.book:transfer(job,line,true)
+        if ok==false then return stop("Unconfirmed backpack withdrawal. Check the item before selling.") end
+        if ok then
+            local item = {name=job.item}
+            if container(item) then
+                c.handbacks[item.name] = (c.handbacks[item.name] or 0)+1
+            else
+                c.retrieved = item
+            end
+            c.fromBackpacks = (c.fromBackpacks or 0)+1
+            c.justFromPack = item.name
+            return advance("scan")
+        end
+        if line:match("^i don't see ") or line:match("^sorry, but ") or line:match("^you can't ") then
+            c.packMiss[job.item] = true
+            return advance("scan")
+        end
+    end
+end
+
 local function inspectNext()
     local current = state
     if current.verifyBag then
@@ -312,7 +427,8 @@ local function inspectNext()
         current.blocked, current.left[job.bag.name] = true, true
         return advance("next bag")
     end
-    if current.noLootContainers and current.sold == 0 and current.bags == 0 and not current.coinsRecovered then
+    if (current.preview or not current.extraction) and scanBackpacks(current) then return end
+    if current.noLootContainers and not current.book and current.sold == 0 and current.bags == 0 and not current.coinsRecovered then
         return stop("No carried loot containers. Bring a loot bag, sack, or pouch to the shop.", true)
     end
     if current.preview then
@@ -512,6 +628,16 @@ local function observeInventory(line, lower)
     if lower == "items carried:" then current.section = "carried"; return end
     if lower:match("^your inventory totals ") and current.section == "carried" and current.sawEquipped then
         if current.phase == "smith inventory" then return smith.inventory(current) end
+        if current.justFromPack then
+            local name = current.justFromPack
+            current.justFromPack = nil
+            if not uniqueBag(name) then return stop("Backpack item missing or duplicated. Check inventory.") end
+            for _,row in ipairs(current.rows) do
+                if row.name == name and (row.broken or row.equipped or protected(row)) then
+                    return stop("The retrieved item is protected. Check inventory.")
+                end
+            end
+        end
         if current.room == 1415 and current.preview and not current.previewReported then
             local loose = {}
             for _, row in ipairs(current.rows) do
@@ -634,6 +760,12 @@ local function observe(line)
         or lower:match("^we don't buy things here[!.]?$") or lower:match("^you cannot .- while in combat[!.]?$")) then
         return stop(line)
     end
+    if current.phase == "pack inspect" or current.phase == "pack extract" then
+        if current.character ~= api.character() or current.room ~= api.roomNumber() then
+            return stop("Character or room changed.")
+        end
+        return packReply(current, lower)
+    end
     if current.phase == "inventory" or current.phase == "smith inventory" then
         return observeInventory(line, lower)
     end
@@ -722,7 +854,7 @@ local function observe(line)
             if container(current.item) then current.bags = current.bags + 1 else current.sold = current.sold + 1 end
             trackPayout(current, amount)
             if api.sharedLoot then api.sharedLoot.remember("sale", current.item.name, current.saleWord) end
-            if current.packed then
+            if current.packed and container(current.item) then
                 -- Only the outer container is quoted. Returned loot can change every ordinal.
                 current.soldBag = current.item.name
                 current.nestedNames[current.soldBag] = nil
@@ -832,6 +964,7 @@ local function tick()
         current.nested, current.lastBag = nil, nil
         current.rows, current.section, current.sawEquipped, current.count, current.nextBag, current.extraction = {}, nil, nil, 0, 1, nil
         return issue("inventory", "inventory")
+    elseif current.phase == "pack next" then return nextPack(current)
     elseif current.phase == "next bag" then return inspectNext()
     elseif current.phase == "inspect ready" then return issue("inspect", "look in " .. current.bagSelector)
     elseif current.phase == "verify empty" then return issue("verify", "look in " .. current.bagSelector)
@@ -907,7 +1040,11 @@ function sellhunt.command(action, sellAll, loose)
         gold = 0, silver = 0, copper = 0, unknownPayouts = 0, left = {},
     }
     local current = state
-    if sellAll then current.packed = not settings.haggle end
+    if sellAll then current.packed = not settings.haggle
+    else
+        current.book, current.packApi = backpackBook(player)
+        current.packMiss = {}
+    end
     if loose then
         current.startedAt, current.packed = loose.startedAt, not loose.haggle
         for _, payment in ipairs(loose.payouts) do trackPayout(current, payment) end
@@ -938,6 +1075,10 @@ function sellhunt.command(action, sellAll, loose)
         local text = command:lower():match("^%s*(.-)%s*$")
         local verb = text:match("^(%a+)%f[%A]")
         local looking = verb == "l" or verb == "look" or verb == "examine"
+        if (looking or verb=="inv" or verb=="inventory") and (current.phase=="pack inspect" or current.phase=="pack next") then
+            current.drainViewUntil = getEpoch()+1
+            return advance("scan")
+        end
         local retry = looking and inspectPhases[current.phase]
         if current.deadline and retry then
             -- Ignore overlapping views and ask again after their output drains.
