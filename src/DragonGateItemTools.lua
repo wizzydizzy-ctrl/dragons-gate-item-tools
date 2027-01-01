@@ -66,7 +66,8 @@ local function selectors(name, selling, includeRejected, unpacking)
     if coins(name) then return { "coin" } end
     local row, words = catalog[name] or {}, wordsIn(name)
     local candidates, seen = {}, {}
-    local rejected = selling and row.shopMisses or (not selling and not unpacking and row.groundMisses)
+    local rejected = selling and row.shopMisses or (unpacking and row.containerMisses)
+        or (not selling and not unpacking and row.groundMisses)
     local function add(word)
         local recheck = selling and row.shopRecheck and row.shopRecheck[word]
         if word and not includeRejected and ((rejected and rejected[word])
