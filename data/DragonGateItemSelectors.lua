@@ -85,7 +85,7 @@ return {
     ["corroded silver chest"] = { ground = { "ches" }, shop = { "chest" } },
     ["cotton cloak"] = { ground = { "cloak" } },
     ["cotton tunic"] = { ground = { "tun" } },
-    ["cracked ruddy clay pottery shard"] = { ground = { "shard", "pottery", "pot" }, shop = { "pottery" } },
+    ["cracked ruddy clay pottery shard"] = { ground = { "pottery", "pott" }, groundMisses = { shard = true }, shop = { "pottery" } },
     ["crafted bearskin bag"] = { ground = { "bag" } },
     ["crafted burlap bag"] = { ground = { "bag" } },
     ["crafted leopardskin bag"] = { container = { "bag" }, shop = { "bag" } },
@@ -676,5 +676,6 @@ return {
     ["worry stone"] = { drop = { "worry" }, ground = { "worry" }, groundMisses = { ["stone"] = true }, shop = { "worry" }, shopMisses = { ["stone"] = true } },
     ["yellow suede chamois gloves"] = { ground = { "glove" }, shop = { "gloves" } },
     ["yellowed fungus"] = { food = true },
+    ["yellowed ork teeth"] = { ground = { "ork" } },
     ["yellowed yellowed fungus"] = { food = true },
 }
