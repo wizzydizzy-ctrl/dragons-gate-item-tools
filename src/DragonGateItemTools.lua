@@ -692,7 +692,7 @@ end
 sellhunt = makeSellHunt and makeSellHunt({
     game = game, settings = tools, makeSmith = makeSmith,
     say = say, normalize = normalize, broken = broken, protected = protected, coins = coins,
-    selectors = selectors, matchesSelector = matchesSelector, ordinal = ordinal, sharedLoot = sharedLoot,
+    catalog = catalog, selectors = selectors, matchesSelector = matchesSelector, ordinal = ordinal, sharedLoot = sharedLoot,
     unpackSelectors = function(name) return selectors(name, false, false, true) end,
     character = character, roomNumber = roomNumber, updateRoundtime = updateRoundtime,
     statusBox = statusBox, version = tools.version,

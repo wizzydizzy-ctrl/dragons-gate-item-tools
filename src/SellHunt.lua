@@ -25,11 +25,19 @@ local function hudRefresh()
 end
 
 local function containerWord(name)
+    local hint = api.catalog[name]
+    if hint and hint.portable then return nil end
     return name:match("([a-z][a-z0-9'-]*)$")
 end
 
+-- Only a pack identified inside another loot container can be unpacked.
+-- Never promote a pre-existing carried pack or a personal backpack.
+local function protected(item)
+    return not item.lootPack and api.protected(item.name)
+end
+
 local function container(item)
-    return containerWords[containerWord(item.name)] and not api.protected(item.name)
+    return item.lootPack or (containerWords[containerWord(item.name)] and not protected(item))
 end
 
 local function inventoryRow(label, equipped, line)
@@ -53,7 +61,7 @@ local function select(rows, target, words, selling, allowEquippedOffset, uniqueC
         for _, row in ipairs(rows) do
             local equippedTarget = row.equipped and not row.broken and not api.protected(row.name) and target.name
             if row == target or api.matchesSelector(row.name, word, selling, unpacking, equippedTarget) then
-                if api.protected(row.name) or row.broken or (row.equipped and not allowEquippedOffset)
+                if protected(row) or row.broken or (row.equipped and not allowEquippedOffset)
                     or (uniqueCarried and not row.equipped and row ~= target) then
                     safe = false
                     break
@@ -86,6 +94,10 @@ local function contents(text)
     for label in text:gmatch("[^,]+") do
         local row = inventoryRow(label, false)
         if row.name == "" then return end
+        local hint = api.catalog[row.name]
+        if hint and hint.lootPack and row.name == "raccoonskin pack" and not row.broken then
+            row.lootPack = true
+        end
         rows[#rows + 1] = row
     end
     return rows
@@ -101,7 +113,7 @@ local function report(current, reason, finished)
     if current.copper > 0 then coins = coins .. (", %d cp"):format(current.copper) end
     if current.unknownPayouts > 0 then coins = coins .. " (recorded)" end
     local rows = {
-        { "Result", reason, finished and not current.blocked and "green" or "yellow" },
+        { "Result", reason, finished and not current.blocked and not next(current.left) and "green" or "yellow" },
         { current.packed and "Sale mode" or "Items sold", current.packed and "Packed containers" or current.sold },
         { current.packed and "Outer containers sold" or "Containers sold", current.bags },
         { "Merchant proceeds", coins, "green" },
@@ -304,7 +316,7 @@ local function inspectNext()
     if current.extraction then
         local job = current.extraction
         current.extraction = nil
-        if not container(job.item) and not api.coins(job.item.name) then
+        if not container(job.item) and not api.coins(job.item.name) and not current.keepLoose[job.item.name] then
             for _, row in ipairs(current.rows) do
                 if not row.equipped and row.name == job.item.name then
                     current.refused[job.item.name], current.blocked = true, true
@@ -315,12 +327,51 @@ local function inspectNext()
             end
         end
         current.bag, current.bagSelector = job.bag, job.bagSelector
-        current.item = job.item
+        current.item, current.extractWord = job.item, job.word
         return issue("extract", "get " .. job.selector .. " from " .. job.bagSelector)
     end
     if current.atPost and smith.begin(current) then return end
-    if current.blocked then return stop("Finished. Some contents or containers were left behind.", true) end
+    for name in pairs(current.remainingBags) do current.left[name] = true end
+    if current.blocked or next(current.remainingBags) then
+        return stop("Finished. Some contents or containers were left behind.", true)
+    end
+    if next(current.keepLoose) then return stop("Finished. Refused items kept loose.", true) end
     stop("Finished.", true)
+end
+
+local function extractKey(current, item)
+    return current.bag.name .. "\n" .. item.name
+end
+
+local function extractWords(current, item, rows)
+    local missed = current.extractMisses[extractKey(current, item)]
+    local result = {}
+    local function add(word)
+        if not word or (missed and missed[word]) then return end
+        if missed then
+            -- A fallback adjective must not select coins or a different item.
+            if word == "gold" or word == "silver" or word == "copper" then return end
+            for _, row in ipairs(rows) do
+                if row.name ~= item.name and api.matchesSelector(row.name, word, false, true) then return end
+            end
+        end
+        result[#result + 1] = word
+    end
+    local noun = container(item) and containerWord(item.name)
+    if noun then add(noun) end
+    for _, word in ipairs(api.unpackSelectors(item.name)) do
+        if word ~= noun then add(word) end
+    end
+    return result
+end
+
+local function canExtractPack(current, item)
+    if not item.lootPack then return true end
+    -- Require a unique safe selector before adding another carried container.
+    for _, row in ipairs(current.rows) do
+        if api.matchesSelector(row.name, "pack", false) then return false end
+    end
+    return true
 end
 
 onContents = function(rows)
@@ -370,16 +421,22 @@ onContents = function(rows)
             if not item.broken and container(item) and (item.locked or (item.closed and current.lockedBags[item.name]))
                 and not (current.atPost and smith.eligible(item)) then
                 skipLocked(item)
-            elseif not item.broken and not api.protected(item.name) and not current.refused[item.name]
+            elseif not item.broken and not protected(item) and canExtractPack(current, item)
+                and (not current.refused[item.name] or current.keepLoose[item.name])
                 and (current.count < 25 or api.coins(item.name)) then
-                local words = container(item) and { containerWord(item.name) } or api.unpackSelectors(item.name)
-                local selector = select(rows, item, words, false, false, false, true)
+                local words = extractWords(current, item, rows)
+                local selector, word = select(rows, item, words, false, false, false, true)
                 if selector and (not current.extraction or container(current.extraction.item) and not container(item)) then
-                    current.extraction = { bag = current.bag, bagSelector = current.bagSelector, item = item, selector = selector }
+                    current.extraction = { bag = current.bag, bagSelector = current.bagSelector,
+                        item = item, selector = selector, word = word }
+                elseif not selector and #words == 0 and current.extractMisses[extractKey(current, item)] then
+                    current.left[item.name] = true
                 end
             end
         end
-        if not current.extraction then current.blocked = true end
+        if not current.extraction then
+            current.remainingBags[current.bag.name] = true
+        end
     end
     advance("next bag")
 end
@@ -407,6 +464,10 @@ local function confirmedExtraction(receipt)
     if container(target) then
         current.contentsByBag[target.name] = nil
         local item = inventoryRow(receipt, false)
+        if target.lootPack then
+            current.lootPacks[item.name] = true
+            item.lootPack = true
+        end
         current.rows[#current.rows + 1] = item
         -- A nested container can change inventory order. Use the snapshot only if
         -- its normal selector identifies one object everywhere in the inventory.
@@ -424,6 +485,9 @@ local function confirmedExtraction(receipt)
     local item = { name = target.name, quantity = 1 }
     current.rows[#current.rows + 1] = item
     current.count = current.count + 1
+    -- A refusal applies to selling this item, not removing the next copy.
+    -- Keep every rejected copy loose and recheck the emptied wrapper.
+    if current.keepLoose[target.name] then return inspectAgain() end
     current.unpacked = true
     current.saleKey = item.name
     if prepareSale(item, true) then return end
@@ -447,6 +511,11 @@ local function observeInventory(line, lower)
             end
             say("With loot containers at Rurik, loose sale candidates first: " .. table.concat(loose, ", "))
             current.previewReported = true
+        end
+        for _, row in ipairs(current.rows) do
+            if current.lootPacks[row.name] and not row.equipped and not row.broken and uniqueBag(row.name) then
+                row.lootPack = true
+            end
         end
         if current.packed then
             -- Only explicitly returned locks can increase the sale list.
@@ -575,8 +644,8 @@ local function observe(line)
             current.bag.closed = false
             return advance("inspect ready")
         end
-        if absent then
-            current.blocked = true
+        if absent or lower:match("^you can't open ") or lower:match("^you cannot open ") then
+            current.remainingBags[current.bag.name] = true
             return advance("next bag")
         end
     elseif current.phase == "inspect" or current.phase == "verify" then
@@ -586,7 +655,7 @@ local function observe(line)
         end
         if absent or lower:find("open it first before you can see", 1, true)
             or lower:find("can't see inside", 1, true) or lower:find("can't look in", 1, true) then
-            current.blocked = true
+            current.remainingBags[current.bag.name] = true
             return advance("next bag")
         end
         local outer, list = lower:match("^inside (.+) you see (.+)$")
@@ -617,15 +686,20 @@ local function observe(line)
         end
         if lower:find("no room in your inventory", 1, true) or lower:find("too heavy", 1, true) then return stop(line) end
         if absent or lower:match([[^i don't see any "]]) then
-            current.refused[current.item.name], current.blocked = true, true
-            current.left[current.item.name] = true
+            -- Recheck actual contents before changing keywords. Never repeat a
+            -- failed word or retry an unconfirmed extraction on a timer.
+            local quoted = lower:match('"([^"]+)"')
+            if quoted and quoted ~= current.extractWord and quoted ~= current.bagSelector then return end
+            local key = extractKey(current, current.item)
+            local missed = current.extractMisses[key] or {}
+            current.extractMisses[key], missed[current.extractWord] = missed, true
             current.contentsByBag[current.bag.name] = nil
             return advance("scan")
         end
     elseif current.phase == "sale" then
         local amount, sold = lower:match("the merchant hands you (.-) for (.+)%.$")
         if sold then
-            if api.normalize(sold) ~= current.item.name or api.broken(sold) or api.protected(sold) then
+            if api.normalize(sold) ~= current.item.name or api.broken(sold) or protected(current.item) then
                 return stop("The merchant reported a different item. Check your inventory.")
             end
             if container(current.item) then current.bags = current.bags + 1 else current.sold = current.sold + 1 end
@@ -647,7 +721,11 @@ local function observe(line)
                 end
             end
             current.count = current.count - 1
-            if container(current.item) then current.contentsByBag[current.item.name] = nil end
+            if container(current.item) then
+                current.contentsByBag[current.item.name] = nil
+                current.lootPacks[current.item.name] = nil
+                current.remainingBags[current.item.name] = nil
+            end
             return inspectAgain()
         end
         if absent then
@@ -668,8 +746,13 @@ local function observe(line)
             or lower:find("don't buy or repair that type of item", 1, true)
             or lower:find("sorry, not interested", 1, true) or lower:find("don't buy that", 1, true)
             or lower:find("won't buy that", 1, true) or lower:find("need to unready that item", 1, true) then
+            if not absent and not container(current.item) and not lower:find("need to unready", 1, true) then
+                current.keepLoose[current.item.name] = true
+            else
+                current.blocked = true
+            end
             say("Left " .. current.item.name .. ". " .. line)
-            current.refused[current.saleKey], current.blocked = true, true
+            current.refused[current.saleKey] = true
             current.left[current.item.name] = true
             current.unpacked = nil
             return advance("scan")
@@ -802,6 +885,7 @@ function sellhunt.command(action, sellAll, loose)
         locks = {}, visited = {}, nestedNames = {}, handbacks = {}, trips = 0, fees = 0, unlocked = 0,
         packed = not settings.sellHuntHaggle, returned = {}, discarded = {},
         startedAt = now, nextAt = now + 0.25, phase = "scan", preview = action == "preview",
+        extractMisses = {}, keepLoose = {}, lootPacks = {}, remainingBags = {},
         handlers = {}, refused = {}, saleMisses = {}, contentsByBag = {}, lockedBags = {}, sold = 0, bags = 0,
         gold = 0, silver = 0, copper = 0, unknownPayouts = 0, left = {},
     }
@@ -810,6 +894,13 @@ function sellhunt.command(action, sellAll, loose)
     if loose then
         current.startedAt, current.packed = loose.startedAt, not loose.haggle
         for _, payment in ipairs(loose.payouts) do trackPayout(current, payment) end
+        if not current.packed then
+            for _, item in ipairs(loose.items) do
+                if item.reason == "merchant refused" then
+                    current.keepLoose[item.name], current.left[item.name], current.refused[item.name] = true, true, true
+                end
+            end
+        end
     end
     current.trigger = tempRegexTrigger([[^(.+)$]], function()
         if state == current then observe(matches[2]:match("^[%s%c]*(.-)[%s%c]*$")) end

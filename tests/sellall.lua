@@ -465,3 +465,155 @@ sale("mining");paid("mining pick")
 expect("look in box");reply("There is nothing inside that.")
 sale("box");paid("open old iron box");done("Finished.")
 print("PASS: already unlocked and 25 combined carried and equipped entries still allows haggling")
+
+-- A music box is portable loot. The noun "box" addresses real boxes.
+local music="delicately crafted gold music box"
+local cloth="large baggy cloth bag"
+local cheap="small cheap leather pouch"
+local dark="darkened sack"
+local stripe="small striped canvas pouch"
+local fur="raccoonskin pack"
+local function opened(name) return "An open "..name end
+local function inside(key,name,items)
+    expect("look in "..key)
+    reply("Inside the open "..name.." you see "..items..".")
+end
+local function take(key,outer,label,name)
+    expect("get "..key.." from "..outer)
+    reply("You remove the "..label.." from your open "..name..".")
+end
+local function empty(key,name)
+    expect("look in "..key);reply("There is nothing inside that.")
+    sale(key);paid("open "..name)
+end
+local function refused()
+    reply("Sorry, not interested.  We don't buy that kind of thing used.")
+end
+atPost({opened(cloth)})
+inside("bag",cloth,"a closed "..music)
+take("music","bag","closed "..music,cloth)
+sale("music");paid("closed "..music)
+empty("bag",cloth)
+done("Finished.")
+print("PASS: the gold music box uses music for removal and sale, then checks the empty bag")
+
+-- A pair of merchant refusals must not prevent subsequent containers being emptied.
+local wrappers={opened("hemp pouch"),opened("hemp bag"),opened(dark),opened(stripe)}
+atPost(wrappers)
+inside("pouch","hemp pouch","some stale bread")
+take("bread","pouch","stale bread","hemp pouch")
+sale("bread");refused()
+huntInventory({"Some stale bread",(table.unpack or unpack)(wrappers)})
+empty("pouch","hemp pouch")
+inside("bag","hemp bag","a cold cherry tart")
+take("tart","bag","cold cherry tart","hemp bag")
+sale("tart");refused()
+huntInventory({"Some stale bread","A cold cherry tart",opened("hemp bag"),opened(dark),opened(stripe)})
+empty("bag","hemp bag")
+inside("sack",dark,"some stale bread")
+take("bread","sack","stale bread",dark)
+empty("sack",dark)
+inside("pouch",stripe,"a cold cherry tart")
+take("tart","pouch","cold cherry tart",stripe)
+empty("pouch",stripe)
+done("Finished.");includes("stale bread");includes("cold cherry tart")
+print("PASS: a second bread and tart stay loose without a repeat sale and all four wrappers are sold")
+
+atPost({opened(cheap)})
+inside("pouch",cheap,"a closed "..fur)
+take("pack","pouch","closed "..fur,cheap)
+empty("pouch",cheap)
+expect("open pack");reply("You open the closed "..fur..".")
+inside("pack",fur,"a steelwood handled iron flanged mace")
+take("flanged","pack","steelwood handled iron flanged mace",fur)
+sale("flanged");paid("steelwood handled iron flanged mace")
+empty("pack",fur)
+done("Finished.")
+print("PASS: a nested raccoonskin pack is inspected, emptied and sold")
+
+atPost({closed(fur),opened(cheap),opened(dark),opened(stripe)})
+inside("pouch",cheap,"a closed "..fur)
+inside("sack",dark,"an open large leather backpack")
+inside("2 pouch",stripe,"a broken helm")
+done("Some contents or containers"); includes("small cheap leather");includes(dark)
+print("PASS: personal packs, ambiguous copies, backpacks and broken gear stay protected")
+
+atPost({opened(cloth)})
+inside("bag",cloth,"a brass keepsake")
+expect("get keepsake from bag");reply([[I don't see any "keepsake" in there!]])
+huntInventory({opened(cloth)})
+inside("bag",cloth,"a brass keepsake")
+take("brass","bag","brass keepsake",cloth)
+sale("keepsake");paid("brass keepsake")
+empty("bag",cloth)
+done("Finished.")
+print("PASS: a failed extraction rechecks the bag and retries another keyword")
+
+atPost({opened(cloth),opened(dark)})
+inside("bag",cloth,"a trinket")
+expect("get trinket from bag");reply([[I don't see any "trinket" in there!]])
+huntInventory({opened(cloth),opened(dark)})
+inside("bag",cloth,"a trinket")
+inside("sack",dark,"a small iron animal snare")
+take("animal","sack","small iron animal snare",dark)
+sale("animal");paid("small iron animal snare")
+empty("sack",dark)
+done("Some contents or containers");includes("trinket")
+print("PASS: exhausted words keep a full bag safe while other sales finish")
+
+-- Restart at Rurik with both rejected foods already loose and four leftovers.
+local previous={"Some stale bread","A cold cherry tart",opened(cloth),opened(cheap),opened(dark),opened(stripe)}
+startPacked(previous)
+sale("bread"); refused(); expect("look at bread");reply("It looks like some stale bread.")
+sale("tart"); refused(); expect("look at tart");reply("It looks like a cold cherry tart.")
+huntInventory(previous)
+inside("bag",cloth,"a closed "..music)
+take("music","bag","closed "..music,cloth)
+sale("music");paid("closed "..music)
+empty("bag",cloth)
+inside("pouch",cheap,"a closed "..fur)
+inside("sack",dark,"some stale bread")
+take("bread","sack","stale bread",dark)
+empty("sack",dark)
+inside("2 pouch",stripe,"a cold cherry tart")
+take("tart","2 pouch","cold cherry tart",stripe)
+empty("2 pouch",stripe)
+take("pack","pouch","closed "..fur,cheap)
+empty("pouch",cheap)
+expect("open pack");reply("You open the closed "..fur..".")
+empty("pack",fur)
+done("Refused items kept loose.");includes("stale bread");includes("cold cherry tart")
+print("PASS: restart clears all four remaining bags after two loose item refusals")
+
+-- The original line wrapped in the middle of two weapon names.
+atPost({opened(cloth)})
+expect("look in bag")
+reply("Inside the open large baggy cloth bag you see a closed delicately crafted gold music box, a steelwood handled iron flanged mace, a steelwood handled iron")
+reply("flanged mace, a closed small iron animal snare, a steelwood handled iron flanged mace, a steelwood handled iron flanged mace, a steelwood handled iron")
+reply("flanged mace, and a small canteen.")
+take("music","bag","closed "..music,cloth)
+sale("music");paid("closed "..music)
+for i=1,5 do
+    if i==3 then
+        take("animal","bag","closed small iron animal snare",cloth)
+        sale("animal");paid("closed small iron animal snare")
+    end
+    take("flanged","bag","steelwood handled iron flanged mace",cloth)
+    sale("flanged");paid("steelwood handled iron flanged mace")
+end
+take("canteen","bag","small canteen",cloth)
+sale("canteen");refused()
+huntInventory({"A small canteen",opened(cloth)})
+empty("bag",cloth)
+done("Refused items kept loose.");includes("small canteen")
+print("PASS: wrapped eight-item bag, five identical weapons, snare, music box and rejected canteen")
+
+-- A missing noun does not make a similarly named broken object safe.
+atPost({opened(cloth)})
+inside("bag",cloth,"a brass keepsake and a broken brass helm")
+expect("get keepsake from bag")
+reply([[I don't see any "keepsake" in there!]])
+huntInventory({opened(cloth)})
+inside("bag",cloth,"a brass keepsake and a broken brass helm")
+done("Some contents or containers");includes("brass keepsake")
+print("PASS: fallback cannot select broken gear in the same bag")

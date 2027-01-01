@@ -90,6 +90,10 @@ SellHunt checks each carried outer container and sends `shop sell <container> co
 
 With haggling on, SellHunt opens carried loot containers, retrieves their contents one at a time, and waits for each merchant reply. It unpacks nested containers in turn. It sells a container only after the game confirms it is empty. At other shops, SellHunt skips locked containers and pre-existing loose inventory. The summary lists items and containers sold, payment, coins recovered, and known leftovers.
 
+If the trader refuses an item, SellHunt keeps it loose and takes matching copies out of the remaining bags without offering them again during that run. If a retrieval keyword fails, SellHunt rechecks the bag before trying another safe word. It leaves the bag unsold if it cannot empty it.
+
+The gold music box uses `music` as its item keyword. SellHunt checks a raccoonskin pack as a nested container only when it retrieved that pack from loot during this run and can identify it uniquely. Backpacks and packs you were already carrying stay protected.
+
 Both modes retry safe keywords after a missing-item reply and remember successful sale words. A timeout stops the run to avoid a duplicate sale. You can chat and look around during a sale. Unexpected movement or a conflicting inventory or shop transaction stops the run.
 
 ## Status and updates
