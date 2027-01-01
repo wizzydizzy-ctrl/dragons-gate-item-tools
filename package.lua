@@ -162,8 +162,10 @@ config.engine(catalog, config.version, DGSharedLootWords, lootValues,
 local tools = DGItemTools
 local settings = readJSON("settings.json")
 if type(settings.haggle) == "boolean" then tools.haggle = settings.haggle end
+if type(settings.sellHuntHaggle) == "boolean" then tools.sellHuntHaggle = settings.sellHuntHaggle end
 function tools.saveHaggle()
-    if not writeJSON("settings.json", { haggle = tools.haggle }) then
+    settings.haggle, settings.sellHuntHaggle = tools.haggle, tools.sellHuntHaggle
+    if not writeJSON("settings.json", settings) then
         package.say("Could not save the haggle setting.")
     end
 end

@@ -100,11 +100,16 @@ local function report(current, reason, finished)
     if current.unknownPayouts > 0 then coins = coins .. " (recorded)" end
     local rows = {
         { "Result", reason, finished and not current.blocked and "green" or "yellow" },
-        { "Items sold", current.sold },
-        { "Containers sold", current.bags },
+        { current.packed and "Sale mode" or "Items sold", current.packed and "Packed containers" or current.sold },
+        { current.packed and "Outer containers sold" or "Containers sold", current.bags },
         { "Merchant proceeds", coins, "green" },
         { "Elapsed", ("%dm %02ds"):format(math.floor(elapsed / 60), elapsed % 60) },
     }
+    if current.packed then
+        for _, info in ipairs({ {"Handed back", current.returned}, {"Discarded by merchant", current.discarded} }) do
+            if #info[2] > 0 then rows[#rows + 1] = { info[1], table.concat(info[2], ", "), "yellow" } end
+        end
+    end
     if current.unknownPayouts > 0 then rows[#rows + 1] = { "Unreadable payouts", current.unknownPayouts, "yellow" } end
     if current.coinsRecovered then rows[#rows + 1] = { "Coins unpacked", current.coinsRecovered } end
     if next(current.left) then
@@ -181,12 +186,16 @@ local onContents
 local function inspectBag(bag)
     local current = state
     if bag.equipped or bag.broken or not container(bag) then return false end
+    if current.packed and current.refused[bag.name] then return false end
     if bag.locked or (bag.closed and current.lockedBags[bag.name]) then
         skipLocked(bag)
         return false
     end
     local selector = containerSelector(current.rows, bag)
-    if not selector then current.blocked = true; return false end
+    if not selector then
+        current.blocked, current.left[bag.name] = true, true
+        return false
+    end
     current.bag, current.bagSelector = bag, selector
     local known = current.contentsByBag[bag.name]
     if bag.closed and not current.preview then issue("open", "open " .. selector)
@@ -270,6 +279,21 @@ onContents = function(rows)
         say(current.bag.name .. " [" .. current.bagSelector .. "] contains " .. (#names > 0 and table.concat(names, ", ") or "nothing") .. ".")
         return advance("next bag")
     end
+    if current.packed then
+        -- Check the outer container without extracting anything or opening nested bags.
+        local bag = current.bag
+        for _, row in ipairs(rows) do
+            if row.broken or api.protected(row.name) or row.locked or current.lockedBags[row.name] then
+                current.blocked, current.left[bag.name] = true, true
+                say("Left " .. bag.name .. " packed. It contains " .. row.name .. ".")
+                return advance("next bag")
+            end
+        end
+        current.saleKey = bag.name
+        if prepareSale(bag) then return end
+        current.blocked, current.left[bag.name] = true, true
+        return advance("next bag")
+    end
     if #rows == 0 then
         local key = "empty:" .. current.bag.name
         if not current.refused[key] then
@@ -350,6 +374,27 @@ local function observeInventory(line, lower)
     if lower == "items equipped:" then current.section, current.sawEquipped = "equipped", true; return end
     if lower == "items carried:" then current.section = "carried"; return end
     if lower:match("^your inventory totals ") and current.section == "carried" and current.sawEquipped then
+        if current.packed then
+            -- Count only the original outer containers. A different box returned by the
+            -- trader must never become the next sale, even if its message was missed.
+            local counts = {}
+            for _, row in ipairs(current.rows) do
+                if not row.equipped and container(row) then
+                    counts[row.name] = (counts[row.name] or 0) + row.quantity
+                end
+            end
+            if current.remaining then
+                for name, count in pairs(counts) do
+                    if count > (current.remaining[name] or 0) and not current.refused[name] then
+                        if current.soldBag == name then
+                            return stop("Inventory still shows the sold container. Check it before restarting.")
+                        end
+                        current.refused[name], current.left[name], current.blocked = true, true, true
+                    end
+                end
+            end
+            current.remaining, current.soldBag = counts, nil
+        end
         current.noLootContainers = true
         for _, row in ipairs(current.rows) do
             if not row.equipped and not row.broken and container(row) then
@@ -401,11 +446,29 @@ local function observe(line)
     if lower:match("^%*%s+type%-ahead queue full[.!]") or lower == "** command queue cleared." then
         return stop(line)
     end
+    if current.packed then
+        -- The game prints these after payment, sometimes even after the delay line.
+        local returned = lower:match("^the merchant hands back the (.+) you left inside%.$")
+            or lower:match("^the merchant hands the (.+) back to you%.$")
+        local discarded = lower:match("^the merchant throws away the (.+)%.$")
+        if returned or discarded then
+            if returned then
+                local name = inventoryRow(returned, false).name
+                current.refused[name] = true
+                current.returned[#current.returned + 1] = returned
+            else
+                current.discarded[#current.discarded + 1] = discarded
+            end
+            if current.phase == "scan" then current.nextAt = getEpoch() + 0.5 end
+            return
+        end
+    end
     if not current.deadline then return end
     local speech = lower:match("^[%a][%w'%-]* (%a+).-[,:]%s*\"")
     if speechVerbs[speech] then return end
     if current.phase == "sale" and (lower:match("^there is no shop here[!.]?$")
         or lower:match("^the shop is closed[!.]?$") or lower:match("^shop is closed[!.]?$")
+        or lower:match("^sorry, we don't buy things here[!.]?$")
         or lower:match("^we don't buy things here[!.]?$") or lower:match("^you cannot .- while in combat[!.]?$")) then
         return stop(line)
     end
@@ -446,7 +509,7 @@ local function observe(line)
         local outer, list = lower:match("^inside (.+) you see (.+)$")
         if outer then
             if api.normalize(outer) ~= current.bag.name then return stop("The game inspected a different container.") end
-            if current.phase == "verify" then return stop("The sale selector did not identify an empty container.") end
+            if current.phase == "verify" and not current.packed then return stop("The sale selector did not identify an empty container.") end
             current.contents = list
         elseif current.contents then
             if not lower:match("^[a-z0-9]") or lower:match("^you ") or lower:match("^%*") then
@@ -485,6 +548,14 @@ local function observe(line)
             if container(current.item) then current.bags = current.bags + 1 else current.sold = current.sold + 1 end
             trackPayout(current, amount)
             if api.sharedLoot then api.sharedLoot.remember("sale", current.item.name, current.saleWord) end
+            if current.packed then
+                -- Only the outer container is quoted. Returned loot can change every ordinal.
+                current.soldBag = current.item.name
+                current.remaining[current.soldBag] = current.remaining[current.soldBag] - 1
+                advance("scan")
+                current.nextAt = getEpoch() + 0.5
+                return
+            end
             for index, row in ipairs(current.rows) do
                 if row == current.item then
                     if row.quantity > 1 then row.quantity = row.quantity - 1 else table.remove(current.rows, index) end
@@ -510,6 +581,7 @@ local function observe(line)
             if prepareSale(current.item) then return end
         end
         if absent or lower:find("that's not worth anything to me.", 1, true) == 1
+            or lower:find("don't buy or repair that type of item", 1, true)
             or lower:find("sorry, not interested", 1, true) or lower:find("don't buy that", 1, true)
             or lower:find("won't buy that", 1, true) or lower:find("need to unready that item", 1, true) then
             say("Left " .. current.item.name .. ". " .. line)
@@ -570,13 +642,25 @@ local function tick()
     elseif current.phase == "inspect ready" then return issue("inspect", "look in " .. current.bagSelector)
     elseif current.phase == "verify empty" then return issue("verify", "look in " .. current.bagSelector)
     elseif current.phase == "inspect bare sale" then return issue("bare sale", "look at " .. current.bareSelector)
-    elseif current.phase == "sell" then return issue("sale", "shop haggle sell " .. current.saleSelector .. " confirm") end
+    elseif current.phase == "sell" then
+        if current.packed and current.refused[current.item.name] then return advance("scan") end
+        local command = current.packed and "shop sell " or "shop haggle sell "
+        return issue("sale", command .. current.saleSelector .. " confirm")
+    end
 end
 
 function sellhunt.isRunning() return state ~= nil end
 sellhunt.stop = stop
 
 function sellhunt.command(action)
+    local settings = api.settings
+    if action == "haggle" or action == "haggle on" or action == "haggle off" then
+        settings.sellHuntHaggle = action == "haggle on" or (action == "haggle" and not settings.sellHuntHaggle)
+        if settings.saveHaggle then settings.saveHaggle() end
+        local mode = settings.sellHuntHaggle and "Haggle ON. Unpack and haggle each item."
+            or "Haggle OFF. Sell packed containers. Merchants can discard unwanted contents."
+        return say(mode .. (state and " Setting applies on the next start or reset." or ""))
+    end
     if action == "" then action = state and "stop" or "start" end
     if action == "reset" then
         if state then
@@ -589,9 +673,24 @@ function sellhunt.command(action)
         if state then return stop("Stopped.") end
         return say("Stopped.")
     elseif action == "status" then
-        return say(state and ("%s. Sold %d item(s) and %d container(s)."):format(state.phase, state.sold, state.bags) or "Stopped.")
+        local haggle = settings.sellHuntHaggle
+        if state then haggle = not state.packed end
+        local rows = {
+            { "Session", state and "RUNNING" or "STOPPED", state and "green" or "red" },
+            { "Haggle", haggle },
+            { "Sale mode", haggle and "Unpack and haggle each item" or "Sell packed containers" },
+        }
+        if state then
+            rows[#rows + 1] = { "Activity", state.preview and "Preview" or state.phase }
+            rows[#rows + 1] = { "Containers sold", state.bags }
+            if haggle then rows[#rows + 1] = { "Items sold", state.sold } end
+            if haggle ~= settings.sellHuntHaggle then rows[#rows + 1] = { "Haggle next run", settings.sellHuntHaggle } end
+        end
+        if api.statusBox then return api.statusBox("SellHunt", api.version, rows) end
+        return say(rows[1][2] .. ". Haggle " .. (haggle and "ON." or "OFF."))
     elseif action ~= "start" and action ~= "preview" then
-        return say("Use sellhunt start, stop, reset, status, or preview. Start at a shop that buys loot.")
+        say("Use sellhunt start, stop, reset, status, preview, check, update, or rollback.")
+        return say("sellhunt haggle [on|off] toggles between unpacking each item (on) and selling packed containers (off).")
     end
     if state then return say("Already running. Use sellhunt stop.") end
     if api.busy() then return say("Stop other item and combat scripts first.") end
@@ -600,6 +699,7 @@ function sellhunt.command(action)
     local now = getEpoch()
     state = {
         character = player, room = room, delayUntil = 0, gmcpReadyAt = 0,
+        packed = not settings.sellHuntHaggle, returned = {}, discarded = {},
         startedAt = now, nextAt = now + 0.25, phase = "scan", preview = action == "preview",
         handlers = {}, refused = {}, saleMisses = {}, contentsByBag = {}, lockedBags = {}, sold = 0, bags = 0,
         gold = 0, silver = 0, copper = 0, unknownPayouts = 0, left = {},
@@ -637,7 +737,9 @@ function sellhunt.command(action)
         -- Movement stops on a confirmed room change. Chat and unrelated commands can run during a sale.
     end)
     current.timer = tempTimer(0.25, tick, true)
-    say(current.preview and "Reading top-level loot containers." or "Checking containers before haggling.")
+    say(current.preview and "Reading top-level loot containers."
+        or current.packed and "Selling packed containers. Merchants can discard unwanted contents."
+        or "Checking containers before haggling.")
 end
 
 return sellhunt

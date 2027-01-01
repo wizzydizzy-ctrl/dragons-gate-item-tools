@@ -1,12 +1,12 @@
 # Dragon’s Gate Item Tools
 
-Pick up visible room loot with `getall`, sell eligible carried items with `sellall`, or unpack and haggle hunt loot with `sellhunt`.
+Pick up visible room loot with `getall`, sell eligible carried items with `sellall`, or sell packed or unpacked hunting loot with `sellhunt`.
 
 ## Requirements
 
 - Mudlet 5.0 or later and a logged-in Dragon’s Gate profile with GMCP character and room data.
 - Enough carrying space for `getall`. Stand where you can see the room.
-- An open shop that buys items for `sellall` and `sellhunt`. Keep items you want to retain in your backpack. `sellhunt` needs a free inventory slot to unpack most items.
+- An open shop that buys items for `sellall` and `sellhunt`. Keep items you want to retain in your own backpack. Leave space for items the trader hands back. Unpacking requires a free slot for most items.
 
 ## Install or upgrade in Mudlet
 
@@ -49,27 +49,40 @@ SellAll, GetAll and SellHunt use one loot table. TheHunt and GrindTurning read t
 
 Known failed words are skipped in later sessions. Capacity, weight, and merchant refusals leave the word lists alone.
 
-## Unpack and haggle hunt loot
+## Sell hunt loot
+
+Stop hunting and visit a shop that buys loot. Use `sellhunt preview` to see the visible contents of open outer containers. Preview leaves closed bags closed and makes no sales.
+
+| Command | Effect |
+| --- | --- |
+| `sellhunt` | Start selling, or stop a running sale. |
+| `sellhunt haggle on` | Unpack and haggle each item, then sell each verified empty container. This is the default. |
+| `sellhunt haggle off` | Sell each outer container with its contents still packed. |
+| `sellhunt haggle` | Switch between the two modes. `sellhunt hag` works too. |
+| `sellhunt status` | Show the active mode, progress, and any change pending for the next run. |
+| `sellhunt reset` | Start a fresh inventory scan after the current action has settled. |
+| `sellhunt stop` | Stop selling. |
+
+SellHunt saves this choice in your Mudlet profile independently of SellAll. Changing the switch mid-sale takes effect on the next start or reset.
+
+### Sell packed containers
+
+Use these commands at the shop when you want to sell whole bags.
 
 ```text
-sellhunt
-sellhunt preview
-sellhunt status
-sellhunt reset
-sellhunt stop
+sellhunt haggle off
+sellhunt start
 ```
 
-Stop TheHunt and go to a shop that buys loot. `sellhunt` reads your carried containers as they are now, including reed baskets, knapsacks, and bags packed in an earlier session. It opens loot containers, retrieves their contents one at a time, and waits for each merchant reply. As it brings nested containers out, it reads and empties them too. It haggles a container only after the game reports that it is empty. It leaves backpacks, equipped gear, broken items, and containers it cannot safely empty. Loose items that were already in your inventory are outside this sale. If a merchant refuses an item after it has been unpacked, it stays in your inventory. `sellhunt preview` lists the visible contents of open, top-level containers without unpacking them.
+SellHunt checks each carried outer container and sends `shop sell <container> confirm`. It leaves nested bags and loot inside, waits for payment, and checks inventory again before selling another container. It skips returned items for the rest of the run. The summary lists outer containers sold, total proceeds, and any returns or discards the merchant reports.
 
-If a container is locked, SellHunt skips it, continues with the remaining loot, and lists the locked container in its summary. A locked container that was already unpacked stays in your inventory.
+**Check what you pack.** The merchant can hand back coins and rejected boxes. The merchant can also throw away items such as food and canteens. SellHunt skips equipped items, backpacks, broken gear and known locked containers. It also skips a bag when a protected item is visible directly inside. It cannot check deeper layers without unpacking them. Keep valuables, broken gear and personal backpacks outside every bag you plan to sell.
 
-SellHunt tries another safe keyword when the game cannot find the item, and saves sale keywords after a merchant confirms them. It refreshes inventory after unpacking a nested container if the move can change a numbered selector.
+### Haggle each item
 
-When the run ends, the SellHunt summary shows merchant proceeds, items and containers sold, elapsed time, and known items left behind. Coins unpacked from bags are reported separately from sales.
+With haggling on, SellHunt opens carried loot containers, retrieves their contents one at a time, and waits for each merchant reply. It unpacks nested containers in turn. It sells a container only after the game confirms it is empty. Locked containers and items a merchant refuses stay behind. Pre-existing loose inventory stays out of the sale. The summary lists items and containers sold, payment, coins recovered, and known leftovers.
 
-`sellhunt` toggles the session. `sellhunt reset` starts a fresh inventory scan once any in-progress sale or container action has been confirmed. SellHunt reports when there are no eligible loot containers in your carried inventory.
-
-Chat, emotes, and read-only commands can run during a sale. SellHunt stops if you leave the room or send a command that can change inventory or start another transaction.
+Both modes retry safe keywords after a missing-item reply and remember successful sale words. A timeout stops the run to avoid a duplicate sale. You can chat and look around during a sale. Changing rooms or issuing an inventory or shop transaction stops the run.
 
 ## Status and updates
 

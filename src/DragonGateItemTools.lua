@@ -1,6 +1,6 @@
 -- getall [start|preview|stop|status|help|check|update|rollback]
 -- The bare command toggles pickup or sale. Use sellall preview to review eligible items.
--- sellall adds haggle [on|off].
+-- sellall and sellhunt each save their own haggle [on|off] switch.
 -- A trigger can call expandAlias("getall") or expandAlias("sellall start").
 -- Room pickup leaves food on the ground.
 -- Sales are limited to the initial carried inventory. Backpacks, equipped gear, and broken items are protected.
@@ -12,6 +12,7 @@ end
 
 local tools = {
     version = version or "1.1.0", haggle = not DGItemTools or DGItemTools.haggle ~= false,
+    sellHuntHaggle = not DGItemTools or DGItemTools.sellHuntHaggle ~= false,
     -- Export the same references used by GetAll, SellAll and SellHunt.
     lootCatalog = { selectors = catalog, values = lootValues },
 }
@@ -658,7 +659,7 @@ local function activeCombat()
 end
 
 local sellhunt = makeSellHunt and makeSellHunt({
-    game = game,
+    game = game, settings = tools,
     say = say, normalize = normalize, broken = broken, protected = protected, coins = coins,
     selectors = selectors, matchesSelector = matchesSelector, ordinal = ordinal, sharedLoot = sharedLoot,
     unpackSelectors = function(name) return selectors(name, false, false, true) end,
@@ -743,8 +744,8 @@ function tools.command(mode, action)
     if abbreviate then
         local problem
         local commands = itemCommands
-        if selling then commands = commands .. " haggle/haggling"
-        elseif mode == "sellhunt" then commands = commands .. " reset/restart/new" end
+        if selling or mode == "sellhunt" then commands = commands .. " haggle/haggling" end
+        if mode == "sellhunt" then commands = commands .. " reset/restart/new" end
         action, problem = abbreviate(action, commands, saleArguments)
         if problem then return say(problem) end
     else
