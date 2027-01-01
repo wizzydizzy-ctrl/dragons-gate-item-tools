@@ -116,6 +116,8 @@ local function selectors(name, selling, includeRejected, unpacking)
     addEvidence(row.ground)
     addEvidence(row.container)
     if not selling then addEvidence(row.shop) end
+    -- The object name can start well before the last word of the label.
+    if row.word then add(row.word) end
     -- "barrel of water" and "quiver of arrows" need both kinds of noun candidates.
     for index, word in ipairs(words) do
         if preposition[word] and word ~= "and" then add(words[index - 1]); break end

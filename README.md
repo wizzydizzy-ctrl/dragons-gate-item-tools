@@ -45,7 +45,7 @@ sellall stop
 
 Stay present and able to respond while using Item Tools. See the [Dragon’s Gate Rules of Conduct](https://dragons-gate.com/legal/rules/).
 
-SellAll, GetAll and SellHunt use one loot table. TheHunt and GrindTurning read the same table when Item Tools is installed. Pickup, drop and sale words have separate entries because the game can accept different words for the same item. Run `sellall update` once to update the shared table. Known room loot is sorted by base value after coins.
+SellAll, GetAll and SellHunt use one loot table. DGCore supplies shared keywords and base costs in silver when installed. Conflicting prices for identical descriptions stay unknown. Pickup, drop and sale words have separate entries because the game can accept different words for the same item. Use `dgcore update` to refresh the shared table and installed scripts. Known room loot is sorted by base value after coins.
 
 Known failed words are skipped in later sessions. Capacity, weight, and merchant refusals leave the word lists alone.
 
@@ -104,7 +104,7 @@ Both modes retry safe keywords after a missing-item reply and remember successfu
 
 All three commands support `status`, `help`, `check`, `update`, and `rollback`. They update the same package. Stop any active pickup or sale before updating. The update verifies the release archive before installing it. If a verified earlier release was saved during an update, you can restore it with `rollback`.
 
-Item Tools also publishes its loot keywords and values to compatible packages in the same Mudlet profile. Use `getall update` to refresh the catalog for all of them.
+The standalone package keeps a fallback table. Use `getall update` to update Item Tools alone or `dgcore update core` to refresh only the shared catalogs and Core.
 
 ```text
 getall check

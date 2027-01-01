@@ -156,6 +156,8 @@ if lfs.attributes(localValues, "mode") == "file" then
 end
 if not (DGSharedLootWords and DGSharedLootWords.rejected) then DGSharedLootWords = config.sharedLoot() end
 local client = config.client
+catalog = client.loot("selectors", catalog)
+lootValues = client.loot("values", lootValues)
 config.engine(catalog, config.version, DGSharedLootWords, lootValues,
     client.call("statusBox", config.statusBox), config.sellhunt, client.call("abbreviate", config.abbreviate),
     client.fields("game", config.game), config.smith)

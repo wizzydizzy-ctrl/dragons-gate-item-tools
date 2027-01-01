@@ -8,12 +8,16 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 
-def main(archive):
+def main(archive, core=None):
     with ZipFile(archive) as package:
         root = ElementTree.fromstring(package.read("DragonGateItemTools.xml"))
         script = root.findtext(".//Script/script")
         if not script:
             raise ValueError("Missing DragonGateItemTools script")
+    if core:
+        with ZipFile(core) as package:
+            shared = ElementTree.fromstring(package.read("DragonGateCore.xml")).findtext(".//Script/script")
+            script = "(function()\n" + shared + "\nend)()\n" + script
     with TemporaryDirectory() as profile:
         runtime = Path(profile) / "DragonGateItemTools.lua"
         runtime.write_text(script, encoding="utf-8")
@@ -23,4 +27,4 @@ def main(archive):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])
