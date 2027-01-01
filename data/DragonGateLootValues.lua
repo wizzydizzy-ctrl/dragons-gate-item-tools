@@ -122,6 +122,7 @@ return {
     ["long curved bone nose piercing"] = { cost = 26, kind = 4 },
     ["meat"] = { cost = 20, kind = 17 },
     ["miniature snarling coral tiger medallion"] = { cost = 54, kind = 6 },
+    ["mining pick"] = { cost = 30, kind = 1 },
     ["mint leaf"] = { cost = 14, kind = 17 },
     ["moldy leftovers"] = { cost = 0, kind = 17 },
     ["moldy rotting fingernails"] = { cost = 2, kind = 17 },
