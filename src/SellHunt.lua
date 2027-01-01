@@ -247,7 +247,11 @@ local function inspectBag(bag)
     end
     local known = current.contentsByBag[bag.name]
     if bag.closed and not current.preview then issue("open", "open " .. selector)
-    elseif known and uniqueBag(bag.name) then onContents(known)
+    elseif known and uniqueBag(bag.name) then
+        -- A cached, nonempty listing is local work. Do not spend a timer
+        -- interval on each already checked bag before the next command.
+        onContents(known)
+        return current.phase ~= "next bag"
     else issue("inspect", "look in " .. selector) end
     return true
 end
@@ -294,6 +298,7 @@ local function inspectNext()
     for index = current.nextBag, immediately and 0 or #current.rows do
         current.nextBag = index + 1
         if inspectBag(current.rows[index]) then return end
+        if current.atPost and current.extraction and not container(current.extraction.item) then break end
     end
     if current.nested then
         local job = current.nested
@@ -345,18 +350,21 @@ end
 
 local function extractWords(current, item, rows)
     local missed = current.extractMisses[extractKey(current, item)]
-    local result = {}
-    local function add(word)
-        if not word or (missed and missed[word]) then return end
-        if missed then
+    local result, seen = {}, {}
+    local learned = current.extractHits[item.name]
+    local function add(word, fallback)
+        if not word or seen[word] or (missed and missed[word]) then return end
+        if missed or fallback then
             -- A fallback adjective must not select coins or a different item.
             if word == "gold" or word == "silver" or word == "copper" then return end
             for _, row in ipairs(rows) do
                 if row.name ~= item.name and api.matchesSelector(row.name, word, false, true) then return end
             end
         end
+        seen[word] = true
         result[#result + 1] = word
     end
+    if learned then add(learned, true) end
     local noun = container(item) and containerWord(item.name)
     if noun then add(noun) end
     for _, word in ipairs(api.unpackSelectors(item.name)) do
@@ -444,6 +452,8 @@ end
 local function confirmedExtraction(receipt)
     local current = state
     local target = current.item
+    -- The exact item and outer container have both been confirmed by the game.
+    if not api.coins(target.name) then current.extractHits[target.name] = current.extractWord end
     local name = current.bag.name
     local known = current.contentsByBag[name]
     if known then
@@ -694,6 +704,13 @@ local function observe(line)
             local missed = current.extractMisses[key] or {}
             current.extractMisses[key], missed[current.extractWord] = missed, true
             current.contentsByBag[current.bag.name] = nil
+            -- This exact reply confirms nothing moved. Verify just this
+            -- container before the next word. Ambiguous misses still rescan.
+            if quoted == current.extractWord and lower:match([[^i don't see any "[^"]+" in there[!.]$]])
+                and uniqueBag(current.bag.name) then
+                current.extraction, current.contents = nil, nil
+                return advance("inspect ready")
+            end
             return advance("scan")
         end
     elseif current.phase == "sale" then
@@ -885,7 +902,7 @@ function sellhunt.command(action, sellAll, loose)
         locks = {}, visited = {}, nestedNames = {}, handbacks = {}, trips = 0, fees = 0, unlocked = 0,
         packed = not settings.sellHuntHaggle, returned = {}, discarded = {},
         startedAt = now, nextAt = now + 0.25, phase = "scan", preview = action == "preview",
-        extractMisses = {}, keepLoose = {}, lootPacks = {}, remainingBags = {},
+        extractMisses = {}, extractHits = {}, keepLoose = {}, lootPacks = {}, remainingBags = {},
         handlers = {}, refused = {}, saleMisses = {}, contentsByBag = {}, lockedBags = {}, sold = 0, bags = 0,
         gold = 0, silver = 0, copper = 0, unknownPayouts = 0, left = {},
     }
@@ -938,6 +955,12 @@ function sellhunt.command(action, sellAll, loose)
     say(current.preview and "Reading top-level loot containers."
         or current.packed and "Selling packed containers. Merchants can discard unwanted contents."
         or "Checking containers before haggling.")
+    if loose and loose.initialInventory and current.atPost then
+        current.rows, current.count, current.nextBag = {}, 0, 1
+        for _, line in ipairs(loose.initialInventory) do
+            observeInventory(line, line:lower())
+        end
+    end
 end
 
 return sellhunt

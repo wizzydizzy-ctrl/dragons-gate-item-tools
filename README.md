@@ -92,6 +92,10 @@ With haggling on, SellHunt opens carried loot containers, retrieves their conten
 
 If the trader refuses an item, SellHunt keeps it loose and takes matching copies out of the remaining bags without offering them again during that run. If a retrieval keyword fails, SellHunt rechecks the bag before trying another safe word. It leaves the bag unsold if it cannot empty it.
 
+For a quiver of painted yew arrows, the game uses the singular keyword `arrow`. With haggling on, SellHunt sends `get arrow from sack`, waits for the quiver, and sends `shop haggle sell arrow confirm`. It waits for the merchant and checks the sack again before offering the empty sack. Bolt quivers use `bolt`. The glistening pear cut gem uses `pear`.
+
+At Rurik’s, SellHunt reuses the initial inventory when there is nothing loose to sell. A confirmed missing word in a uniquely identified container triggers a fresh look inside that container. SellHunt remembers a successful replacement word for matching loot during the run. It rescans inventory when the order of items is uncertain.
+
 The gold music box uses `music` as its item keyword. SellHunt checks a raccoonskin pack as a nested container only when it retrieved that pack from loot during this run and can identify it uniquely. Backpacks and packs you were already carrying stay protected.
 
 Both modes retry safe keywords after a missing-item reply and remember successful sale words. A timeout stops the run to avoid a duplicate sale. You can chat and look around during a sale. Unexpected movement or a conflicting inventory or shop transaction stops the run.

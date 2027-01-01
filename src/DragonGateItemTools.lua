@@ -475,6 +475,13 @@ local function plan(state)
             end
         end
     end
+    -- Only hand off an untouched, complete scan. A loose sale or attempted
+    -- sale still requires a new inventory so ordinals and handbacks are fresh.
+    if state.huntSale and state.deferred and #list == 0 and state.section == "carried"
+        and state.sawEquipped and not state.inventoryDirty then
+        state.initialInventory = state.inventoryLines
+    end
+    state.inventoryLines = nil
     if not state.selling and lootValues then
         state.pickOrder = {}
         for index, item in ipairs(state.items) do
@@ -525,6 +532,11 @@ local function observeRoom(state, line)
 end
 
 local function observeInventory(state, line)
+    if state.huntSale then
+        if line == "Items equipped:" then state.inventoryLines = {} end
+        local lines = state.inventoryLines
+        if lines and #lines < 120 then lines[#lines + 1] = line else state.inventoryLines = nil end
+    end
     if line:match("^Items equipped:$") then state.section, state.sawEquipped = "equipped", true; return end
     if line:match("^Items carried:$") then state.section = "carried"; return end
     if state.section and line:match("^Your inventory totals ") then
@@ -763,6 +775,9 @@ local function start(selling, preview, huntSale)
             return stop("Another item inspection was sent. Start a new sale when ready.")
         end
         local verb = command:lower():match("^%s*(%a+)")
+        if state.huntSale and (verb == "open" or verb == "close" or verb == "unlock" or verb == "lock") then
+            state.inventoryDirty, state.initialInventory = true, nil
+        end
         if verb == "shop" or verb == "get" or verb == "take" or verb == "drop" or verb == "put"
             or verb == "wear" or verb == "ready" or verb == "remove" or verb == "unready" or verb == "give"
             or verb == "break" or verb == "throw" then
