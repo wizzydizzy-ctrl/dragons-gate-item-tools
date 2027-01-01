@@ -13,7 +13,7 @@ local inventoryCommands = {
     open = true, close = true, lock = true, unlock = true, pick = true,
     eat = true, drink = true, sip = true, quaff = true, steal = true, strip = true,
 }
-local shopCommands = {buy = true, sell = true, haggle = true, claim = true}
+local shopCommands = {unlock = true, buy = true, sell = true, haggle = true, claim = true}
 local inspectPhases = {verify = "verify empty", inspect = "inspect ready", ["bare sale"] = "inspect bare sale"}
 local speechVerbs = {
     says = true, tells = true, asks = true, exclaims = true, whispers = true,
@@ -91,7 +91,9 @@ local function contents(text)
     return rows
 end
 
-local function say(message) api.say("SellHunt. " .. message) end
+sellhunt.container = container
+local function title(c) return c and c.sellAll and "SellAll" or "SellHunt" end
+local function say(message) api.say(title(state) .. ". " .. message) end
 
 local function report(current, reason, finished)
     local elapsed = math.max(0, math.floor(getEpoch() - current.startedAt))
@@ -110,6 +112,11 @@ local function report(current, reason, finished)
             if #info[2] > 0 then rows[#rows + 1] = { info[1], table.concat(info[2], ", "), "yellow" } end
         end
     end
+    if current.loose > 0 then rows[#rows + 1] = { "Loose items sold first", current.loose } end
+    if current.trips > 0 then
+        rows[#rows + 1] = { "Locks opened", current.unlocked }
+        rows[#rows + 1] = { "Locksmith fees", current.fees .. " sp" }
+    end
     if current.unknownPayouts > 0 then rows[#rows + 1] = { "Unreadable payouts", current.unknownPayouts, "yellow" } end
     if current.coinsRecovered then rows[#rows + 1] = { "Coins unpacked", current.coinsRecovered } end
     if next(current.left) then
@@ -118,7 +125,7 @@ local function report(current, reason, finished)
         table.sort(names)
         rows[#rows + 1] = { "Left behind", table.concat(names, ", "), "yellow" }
     end
-    api.statusBox("SellHunt Summary", api.version, rows)
+    api.statusBox(title(current) .. " Summary", api.version, rows)
 end
 
 local function stop(reason, finished)
@@ -168,6 +175,27 @@ local function issue(phase, command)
     if state then state.sending = nil end
 end
 
+local smith = api.makeSmith and api.makeSmith(api, advance, issue, stop, say, select, containerWord)
+
+-- Closed copies with identical names are separate objects. Count just the
+-- confirmed locks in inventory order, independent of other open containers.
+local function lockIndex(c, target)
+    local n = 0
+    for _, row in ipairs(c.rows) do
+        if row.name == target.name and smith.eligible(row) and (row.closed or row.locked) then n = n + 1 end
+        if row == target then return n end
+    end
+end
+
+local function deferLock(c, bag)
+    if c.atPost and smith.eligible(bag) and not c.visited[bag.name] and not c.noMoreTrips then
+        c.locks[bag.name] = math.max(c.locks[bag.name] or 0, lockIndex(c, bag))
+        return
+    end
+    c.lockedBags[bag.name] = true
+    skipLocked(bag)
+end
+
 local function inspectAgain()
     state.nextBag, state.extraction, state.unpacked = 1, nil, nil
     advance("next bag")
@@ -187,8 +215,10 @@ local function inspectBag(bag)
     local current = state
     if bag.equipped or bag.broken or not container(bag) then return false end
     if current.packed and current.refused[bag.name] then return false end
+    if current.atPost and bag.closed and current.locks[bag.name] and smith.eligible(bag)
+        and lockIndex(current, bag) <= current.locks[bag.name] then return false end
     if bag.locked or (bag.closed and current.lockedBags[bag.name]) then
-        skipLocked(bag)
+        deferLock(current, bag)
         return false
     end
     local selector = containerSelector(current.rows, bag)
@@ -197,6 +227,12 @@ local function inspectBag(bag)
         return false
     end
     current.bag, current.bagSelector = bag, selector
+    if current.nestedNames[bag.name] and not bag.closed and uniqueBag(bag.name) then
+        -- Cached knowledge is for ordering only. Recheck the current
+        -- selector and contents before actually committing to a sale.
+        current.nested = current.nested or {bag = bag, selector = selector, recheck = true}
+        return false
+    end
     local known = current.contentsByBag[bag.name]
     if bag.closed and not current.preview then issue("open", "open " .. selector)
     elseif known and uniqueBag(bag.name) then onContents(known)
@@ -240,9 +276,24 @@ local function inspectNext()
             end
         end
     end
-    for index = current.nextBag, #current.rows do
+    -- Finish one verified item before opening the next chest. Still
+    -- prefer freeing empty wrappers over extracting another nested bag.
+    local immediately = current.atPost and current.extraction and not container(current.extraction.item)
+    for index = current.nextBag, immediately and 0 or #current.rows do
         current.nextBag = index + 1
         if inspectBag(current.rows[index]) then return end
+    end
+    if current.nested then
+        local job = current.nested
+        current.nested, current.bag, current.bagSelector = nil, job.bag, job.selector
+        if job.recheck then
+            current.lastBag = job.bag
+            return advance("inspect ready")
+        end
+        current.saleKey = job.bag.name
+        if prepareSale(job.bag) then return end
+        current.blocked, current.left[job.bag.name] = true, true
+        return advance("next bag")
     end
     if current.noLootContainers and current.sold == 0 and current.bags == 0 and not current.coinsRecovered then
         return stop("No carried loot containers. Bring a loot bag, sack, or pouch to the shop.", true)
@@ -267,6 +318,7 @@ local function inspectNext()
         current.item = job.item
         return issue("extract", "get " .. job.selector .. " from " .. job.bagSelector)
     end
+    if current.atPost and smith.begin(current) then return end
     if current.blocked then return stop("Finished. Some contents or containers were left behind.", true) end
     stop("Finished.", true)
 end
@@ -281,13 +333,23 @@ onContents = function(rows)
     end
     if current.packed then
         -- Check the outer container without extracting anything or opening nested bags.
-        local bag = current.bag
+        local bag, nested = current.bag, false
         for _, row in ipairs(rows) do
-            if row.broken or api.protected(row.name) or row.locked or current.lockedBags[row.name] then
+            if container(row) then nested = true end
+            if row.broken or api.protected(row.name) or (row.locked and not (current.atPost and smith.eligible(row)))
+                or current.lockedBags[row.name] then
                 current.blocked, current.left[bag.name] = true, true
+                current.nestedNames[bag.name] = nil
                 say("Left " .. bag.name .. " packed. It contains " .. row.name .. ".")
                 return advance("next bag")
             end
+        end
+        if current.atPost and nested and current.lastBag ~= bag then
+            if uniqueBag(bag.name) then current.nestedNames[bag.name] = true end
+            -- Prefer simple containers first. After each payment scan again,
+            -- since nested returns can shift all following ordinals.
+            current.nested = current.nested or { bag = bag, selector = current.bagSelector }
+            return advance("next bag")
         end
         current.saleKey = bag.name
         if prepareSale(bag) then return end
@@ -305,7 +367,8 @@ onContents = function(rows)
         if uniqueBag(current.bag.name) then current.contentsByBag[current.bag.name] = rows end
         -- Sell any verified empty top-level wrapper first to free a slot for deeper nesting.
         for _, item in ipairs(rows) do
-            if not item.broken and container(item) and (item.locked or (item.closed and current.lockedBags[item.name])) then
+            if not item.broken and container(item) and (item.locked or (item.closed and current.lockedBags[item.name]))
+                and not (current.atPost and smith.eligible(item)) then
                 skipLocked(item)
             elseif not item.broken and not api.protected(item.name) and not current.refused[item.name]
                 and (current.count < 25 or api.coins(item.name)) then
@@ -374,9 +437,19 @@ local function observeInventory(line, lower)
     if lower == "items equipped:" then current.section, current.sawEquipped = "equipped", true; return end
     if lower == "items carried:" then current.section = "carried"; return end
     if lower:match("^your inventory totals ") and current.section == "carried" and current.sawEquipped then
+        if current.phase == "smith inventory" then return smith.inventory(current) end
+        if current.room == 1415 and current.preview and not current.previewReported then
+            local loose = {}
+            for _, row in ipairs(current.rows) do
+                if not row.equipped and not row.broken and not api.protected(row.name) and not container(row) then
+                    loose[#loose+1] = row.name
+                end
+            end
+            say("With loot containers at Rurik, loose sale candidates first: " .. table.concat(loose, ", "))
+            current.previewReported = true
+        end
         if current.packed then
-            -- Count only the original outer containers. A different box returned by the
-            -- trader must never become the next sale, even if its message was missed.
+            -- Only explicitly returned locks can increase the sale list.
             local counts = {}
             for _, row in ipairs(current.rows) do
                 if not row.equipped and container(row) then
@@ -385,7 +458,8 @@ local function observeInventory(line, lower)
             end
             if current.remaining then
                 for name, count in pairs(counts) do
-                    if count > (current.remaining[name] or 0) and not current.refused[name] then
+                    local expected = (current.remaining[name] or 0) + (current.handbacks[name] or 0)
+                    if count > expected and not current.refused[name] then
                         if current.soldBag == name then
                             return stop("Inventory still shows the sold container. Check it before restarting.")
                         end
@@ -393,7 +467,7 @@ local function observeInventory(line, lower)
                     end
                 end
             end
-            current.remaining, current.soldBag = counts, nil
+            current.remaining, current.soldBag, current.handbacks = counts, nil, {}
         end
         current.noLootContainers = true
         for _, row in ipairs(current.rows) do
@@ -426,7 +500,9 @@ local function observeInventory(line, lower)
     if label then
         local row = inventoryRow(label, current.section == "equipped", line)
         current.rows[#current.rows + 1] = row
-        current.count = current.count + row.quantity
+        -- The trading post can return over 25 total slots including gear.
+        -- Only carried items need temporary space for unpacking.
+        if not row.equipped then current.count = current.count + row.quantity end
     end
 end
 
@@ -453,8 +529,13 @@ local function observe(line)
         local discarded = lower:match("^the merchant throws away the (.+)%.$")
         if returned or discarded then
             if returned then
-                local name = inventoryRow(returned, false).name
-                current.refused[name] = true
+                local row = inventoryRow(returned, false)
+                local name = row.name
+                if current.atPost and (row.locked or row.closed) and smith.eligible(row) then
+                    current.handbacks[name] = (current.handbacks[name] or 0) + 1
+                else
+                    current.refused[name] = true
+                end
                 current.returned[#current.returned + 1] = returned
             else
                 current.discarded[#current.discarded + 1] = discarded
@@ -466,13 +547,15 @@ local function observe(line)
     if not current.deadline then return end
     local speech = lower:match("^[%a][%w'%-]* (%a+).-[,:]%s*\"")
     if speechVerbs[speech] then return end
+    if current.trip and current.phase ~= "smith inventory" then return smith.observe(current, lower) end
     if current.phase == "sale" and (lower:match("^there is no shop here[!.]?$")
+        or lower:find("shop is closed", 1, true)
         or lower:match("^the shop is closed[!.]?$") or lower:match("^shop is closed[!.]?$")
         or lower:match("^sorry, we don't buy things here[!.]?$")
         or lower:match("^we don't buy things here[!.]?$") or lower:match("^you cannot .- while in combat[!.]?$")) then
         return stop(line)
     end
-    if current.phase == "inventory" then
+    if current.phase == "inventory" or current.phase == "smith inventory" then
         return observeInventory(line, lower)
     end
     local absent = lower == "i don't see what you are referring to." or lower:match('^i see no "')
@@ -481,8 +564,8 @@ local function observe(line)
         and (lower:match("^it's locked[.!]?$") or lower:match("^it is locked[.!]?$")) then
         current.bag.locked, current.contents = true, nil
         local name = current.bag.name
-        current.lockedBags[name], current.contentsByBag[name] = true, nil
-        skipLocked(current.bag)
+        current.contentsByBag[name] = nil
+        deferLock(current, current.bag)
         return advance(current.phase == "extract" and "scan" or "next bag")
     end
     if current.phase == "open" then
@@ -551,6 +634,7 @@ local function observe(line)
             if current.packed then
                 -- Only the outer container is quoted. Returned loot can change every ordinal.
                 current.soldBag = current.item.name
+                current.nestedNames[current.soldBag] = nil
                 current.remaining[current.soldBag] = current.remaining[current.soldBag] - 1
                 advance("scan")
                 current.nextAt = getEpoch() + 0.5
@@ -621,7 +705,11 @@ end
 local function tick()
     local current = state
     if not current then return end
-    if current.room ~= api.roomNumber() or current.character ~= api.character() then return stop("Room or character changed.") end
+    if current.character ~= api.character() then return stop("Character changed.") end
+    if current.room ~= api.roomNumber() then
+        if not current.trip then return stop("Unexpected room change.") end
+        return smith.room(current)
+    end
     local now = getEpoch()
     api.updateRoundtime(current, now)
     if now < math.max(current.nextAt, current.delayUntil, current.gmcpReadyAt, current.drainViewUntil or 0) then return end
@@ -631,11 +719,17 @@ local function tick()
     end
     local refresh = hudRefresh()
     if refresh and (refresh.active or (refresh.pack and refresh.pack.request)) then return end
+    if current.trip then
+        if api.busy() then return stop("Another activity started during the locksmith trip.") end
+        return smith.tick(current)
+    end
     if current.restart and not current.unpacked then
         stop("Restarting with a fresh inventory scan.")
-        return sellhunt.command("start")
+        if not current.sellAll and current.atPost then return api.settings.command("sellhunt", "start") end
+        return sellhunt.command("start", current.sellAll)
     end
     if current.phase == "scan" then
+        current.nested, current.lastBag = nil, nil
         current.rows, current.section, current.sawEquipped, current.count, current.nextBag, current.extraction = {}, nil, nil, 0, 1, nil
         return issue("inventory", "inventory")
     elseif current.phase == "next bag" then return inspectNext()
@@ -652,7 +746,9 @@ end
 function sellhunt.isRunning() return state ~= nil end
 sellhunt.stop = stop
 
-function sellhunt.command(action)
+function sellhunt.fromSellAll() return state and state.sellAll end
+
+function sellhunt.command(action, sellAll, loose)
     local settings = api.settings
     if action == "haggle" or action == "haggle on" or action == "haggle off" then
         settings.sellHuntHaggle = action == "haggle on" or (action == "haggle" and not settings.sellHuntHaggle)
@@ -684,9 +780,12 @@ function sellhunt.command(action)
             rows[#rows + 1] = { "Activity", state.preview and "Preview" or state.phase }
             rows[#rows + 1] = { "Containers sold", state.bags }
             if haggle then rows[#rows + 1] = { "Items sold", state.sold } end
-            if haggle ~= settings.sellHuntHaggle then rows[#rows + 1] = { "Haggle next run", settings.sellHuntHaggle } end
+            local nextHaggle = settings.sellHuntHaggle
+            if state.sellAll then nextHaggle = settings.haggle end
+            if haggle ~= nextHaggle then rows[#rows + 1] = { "Haggle next run", nextHaggle } end
+            if state.trip then rows[#rows+1] = { "Locks opened", state.unlocked } end
         end
-        if api.statusBox then return api.statusBox("SellHunt", api.version, rows) end
+        if api.statusBox then return api.statusBox(title(state), api.version, rows) end
         return say(rows[1][2] .. ". Haggle " .. (haggle and "ON." or "OFF."))
     elseif action ~= "start" and action ~= "preview" then
         say("Use sellhunt start, stop, reset, status, preview, check, update, or rollback.")
@@ -699,12 +798,19 @@ function sellhunt.command(action)
     local now = getEpoch()
     state = {
         character = player, room = room, delayUntil = 0, gmcpReadyAt = 0,
+        loose = loose and loose.done or 0, sellAll = sellAll, atPost = smith and room == 1415 and action ~= "preview",
+        locks = {}, visited = {}, nestedNames = {}, handbacks = {}, trips = 0, fees = 0, unlocked = 0,
         packed = not settings.sellHuntHaggle, returned = {}, discarded = {},
         startedAt = now, nextAt = now + 0.25, phase = "scan", preview = action == "preview",
         handlers = {}, refused = {}, saleMisses = {}, contentsByBag = {}, lockedBags = {}, sold = 0, bags = 0,
         gold = 0, silver = 0, copper = 0, unknownPayouts = 0, left = {},
     }
     local current = state
+    if sellAll then current.packed = not settings.haggle end
+    if loose then
+        current.startedAt, current.packed = loose.startedAt, not loose.haggle
+        for _, payment in ipairs(loose.payouts) do trackPayout(current, payment) end
+    end
     current.trigger = tempRegexTrigger([[^(.+)$]], function()
         if state == current then observe(matches[2]:match("^[%s%c]*(.-)[%s%c]*$")) end
     end)
@@ -713,7 +819,8 @@ function sellhunt.command(action)
     end
     handler("sysDisconnectionEvent", function() stop("Disconnected.") end)
     handler("gmcp.Room.Info", function()
-        if current.room ~= api.roomNumber() then stop("Room changed.") end
+        if state ~= current or current.room == api.roomNumber() then return end
+        if current.trip then smith.room(current) else stop("Room changed.") end
     end)
     handler("gmcp.Char.Status", function()
         if current.character ~= api.character() then stop("Character changed.") end

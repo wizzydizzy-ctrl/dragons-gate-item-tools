@@ -3,8 +3,9 @@
 -- sellall and sellhunt each save their own haggle [on|off] switch.
 -- A trigger can call expandAlias("getall") or expandAlias("sellall start").
 -- Room pickup leaves food on the ground.
--- Sales are limited to the initial carried inventory. Backpacks, equipped gear, and broken items are protected.
-local catalog, version, sharedLoot, lootValues, statusBox, makeSellHunt, abbreviate, game = ...
+-- At Rurik's, sell eligible loose items first. Locked containers may trigger a paid trip to Skugz.
+-- Personal backpacks, safety deposit boxes, equipped gear and broken items are protected.
+local catalog, version, sharedLoot, lootValues, statusBox, makeSellHunt, abbreviate, game, makeSmith = ...
 if not catalog then
     local directory = assert(debug.getinfo(1, "S").source:match("^@(.*/)"))
     catalog = assert(loadfile(directory .. "DragonGateItemSelectors.lua"))()
@@ -16,7 +17,7 @@ local tools = {
     -- Export the same references used by GetAll, SellAll and SellHunt.
     lootCatalog = { selectors = catalog, values = lootValues },
 }
-local running
+local running, sellhunt
 local notBefore = 0
 local preposition = { of = true, ["in"] = true, ["for"] = true, with = true, from = true, on = true, ["and"] = true }
 local generic = { all = true, any = true, confirm = true, everything = true, up = true }
@@ -34,6 +35,7 @@ end
 
 local function protected(name)
     return name:match("%f[%a]backpacks?%f[%A]") or name:match("%f[%a]packs?%f[%A]$")
+        or name:match("%f[%a]safety[%s%-]+deposit%s+box%f[%A]")
 end
 
 local function broken(name)
@@ -164,7 +166,12 @@ local function status(selling)
                 rows[#rows + 1] = { "Waiting for", report, "yellow" }
             end
         end
-        if selling then rows[#rows + 1] = { "Haggle", tools.haggle } end
+        if selling then
+            local mode = tools.haggle
+            if state then mode = state.haggle end
+            rows[#rows + 1] = { "Haggle", mode }
+        end
+        if state and state.huntSale then return statusBox("SellHunt", tools.version, rows) end
         return statusBox(selling and "SellAll" or "GetAll", tools.version, rows)
     end
     local text = selling and "Selling stopped." or "Pickup stopped."
@@ -199,6 +206,11 @@ end
 local function finish()
     local state = running
     local verb = state.selling and "Sold" or "Picked up"
+    if state.deferred then
+        for i = #state.items, 1, -1 do
+            if state.items[i].deferred then table.remove(state.items, i) end
+        end
+    end
     local skipped = #state.items
     stop()
     say(("%s %d. Left %d."):format(verb, state.done, skipped))
@@ -208,6 +220,10 @@ local function finish()
             names[#names + 1] = item.name .. (item.reason and " (" .. item.reason .. ")" or "")
         end
         say(table.concat(names, ", "))
+    end
+    if state.deferred then
+        say("Checking the remaining loot containers.")
+        sellhunt.command("start", not state.huntSale, state)
     end
 end
 
@@ -423,19 +439,27 @@ end
 local function plan(state)
     for _, item in ipairs(state.items) do
         item.roomFixture = inWetBar(state) and (item.name == "bar" or item.name == "wet bar")
-        if item.roomFixture or (state.selling and (item.broken or protected(item.name)))
+        if state.selling and state.room == 1415 and not state.preview and sellhunt
+            and not item.broken and sellhunt.container(item) then
+            state.deferred, item.deferred = true, true
+        end
+        if item.deferred or item.roomFixture or protected(item.name) or (state.selling and item.broken)
             or (not state.selling and food(item.name)) then
             state.protectedNames[item.name] = true
         end
+    end
+    if state.huntSale and not state.deferred then
+        return stop("SellHunt. No carried loot containers. Loose inventory left alone.")
     end
     local list = {}
     for _, item in ipairs(state.items) do
         if state.protectedNames[item.name] then
             item.skip, item.fixed = true, true
             if item.roomFixture then item.reason = "room fixture"
+            elseif protected(item.name) then item.reason = "protected container"
             elseif not state.selling then item.reason = "food"
             elseif item.broken then item.reason = "broken"
-            else item.reason = protected(item.name) and "backpack" or "same name as equipped or broken gear" end
+            else item.reason = "same name as equipped or broken gear" end
         else
             item.candidates = {}
             for _, key in ipairs(selectors(item.name, state.selling)) do
@@ -563,6 +587,9 @@ local function observeResult(state, line)
                 if item.name == name then listed = true; break end
             end
             if not listed then return stop("The merchant reported an item outside the sale list. Check your inventory.") end
+            if state.room == 1415 then
+                state.payouts[#state.payouts+1] = lower:match("the merchant hands you (.-) for ")
+            end
             return acknowledgeItem(state, name)
         end
         if lower == "you need to unready that item so i can look at it." then
@@ -611,6 +638,10 @@ local function tick()
     local now = getEpoch()
     updateRoundtime(state, now)
     if now < readyAt(state) then return end
+    if state.resetLoose and not state.deadline then
+        stop()
+        return tools.command("sellhunt", "start")
+    end
     if state.deadline and now >= state.deadline then
         if state.phase == "scan" or state.phase == "count" then
             return stop("The game did not return a complete " .. ((state.selling or state.phase == "count") and "inventory." or "room view."))
@@ -640,7 +671,7 @@ local function tick()
         return
     end
     if state.phase == "sale" then
-        command = (tools.haggle and "shop haggle sell " or "shop sell ") .. state.selector .. " confirm"
+        command = (state.haggle and "shop haggle sell " or "shop sell ") .. state.selector .. " confirm"
     end
     state.deadline = now + (state.phase == "sale" and 15 or 6)
     notBefore = now + 0.4
@@ -658,8 +689,8 @@ local function activeCombat()
     return false
 end
 
-local sellhunt = makeSellHunt and makeSellHunt({
-    game = game, settings = tools,
+sellhunt = makeSellHunt and makeSellHunt({
+    game = game, settings = tools, makeSmith = makeSmith,
     say = say, normalize = normalize, broken = broken, protected = protected, coins = coins,
     selectors = selectors, matchesSelector = matchesSelector, ordinal = ordinal, sharedLoot = sharedLoot,
     unpackSelectors = function(name) return selectors(name, false, false, true) end,
@@ -668,7 +699,7 @@ local sellhunt = makeSellHunt and makeSellHunt({
     busy = function() return running ~= nil or activeCombat() end,
 })
 
-local function start(selling, preview)
+local function start(selling, preview, huntSale)
     if sellhunt and sellhunt.isRunning() then return say("SellHunt is active. Use sellhunt stop first.") end
     if running then
         if running.selling == selling then return status(selling) end
@@ -677,11 +708,17 @@ local function start(selling, preview)
     end
     local name, room = character(), roomNumber()
     if not name or not room then return say("Wait for character and room data to load, then retry.") end
+    if huntSale and activeCombat() then return say("Stop other item and combat scripts first.") end
     local state = { selling = selling, preview = preview, room = room, character = name,
+        huntSale = huntSale, haggle = tools.haggle, startedAt = getEpoch(), payouts = {},
         phase = (selling or preview) and "scan" or "count", inventoryCount = 0,
         items = {}, protectedNames = {}, equipped = {}, equippedOffsets = {},
         tried = {}, handlers = {}, done = 0,
         delayUntil = 0, gmcpReadyAt = 0 }
+    if huntSale then
+        state.haggle = tools.sellHuntHaggle
+        say("SellHunt at Rurik. Selling eligible loose items first, then loot containers.")
+    end
     running = state
     state.trigger = tempRegexTrigger([[^(.+)$]], function()
         if running ~= state then return end
@@ -757,7 +794,24 @@ function tools.command(mode, action)
             if action == "check" or action == "update" then return tools.release.fetch(action) end
             if action == "rollback" then return tools.release.rollback() end
         end
+        if running and running.huntSale then
+            if action == "" or action == "stop" then return stop("SellHunt stopped.") end
+            if action == "status" then return status(true) end
+            if action == "reset" then
+                running.resetLoose = true
+                return say("SellHunt will rescan after the current action.")
+            end
+        end
+        if roomNumber() == 1415 and not sellhunt.isRunning() and (action == "start" or action == "" or action == "reset") then
+            return start(true, false, true)
+        end
         return sellhunt.command(action)
+    end
+    if selling and sellhunt and sellhunt.fromSellAll() and (action == "" or action == "stop" or action == "status") then
+        return sellhunt.command(action, true)
+    end
+    if selling and running and running.huntSale and (action == "" or action == "stop" or action == "status") then
+        return say("SellHunt is active. Use sellhunt stop or sellhunt status.")
     end
     if action == "" then action = running and running.selling == selling and "stop" or "start" end
     if action == "stop" then
@@ -790,8 +844,8 @@ function tools.isRunning()
 end
 
 function tools.activeMode()
-    if running then return running.selling and "sellall" or "getall" end
-    if sellhunt and sellhunt.isRunning() then return "sellhunt" end
+    if running then return running.huntSale and "sellhunt" or running.selling and "sellall" or "getall" end
+    if sellhunt and sellhunt.isRunning() then return sellhunt.fromSellAll() and "sellall" or "sellhunt" end
 end
 
 function tools.dispose()

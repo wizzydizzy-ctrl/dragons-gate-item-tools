@@ -158,7 +158,7 @@ if not (DGSharedLootWords and DGSharedLootWords.rejected) then DGSharedLootWords
 local client = config.client
 config.engine(catalog, config.version, DGSharedLootWords, lootValues,
     client.call("statusBox", config.statusBox), config.sellhunt, client.call("abbreviate", config.abbreviate),
-    client.fields("game", config.game))
+    client.fields("game", config.game), config.smith)
 local tools = DGItemTools
 local settings = readJSON("settings.json")
 if type(settings.haggle) == "boolean" then tools.haggle = settings.haggle end

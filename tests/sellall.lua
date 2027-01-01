@@ -148,7 +148,7 @@ local function huntInventory(carried)
     reply("Items carried:")
     reply("An open large leather backpack [22.2 lbs]")
     reply("An open large leather backpack [7.5 lbs]")
-    reply("A short iron mace [1.1 lb]")
+    if gmcp.Room.Info.num == 10 then reply("A short iron mace [1.1 lb]") end
     for _,label in ipairs(carried) do reply(label.." [1.1 lb]") end
     reply("Your inventory totals 117.2 lbs.")
 end
@@ -296,3 +296,172 @@ huntInventory({"A mining pick"})
 done("Finished.")
 includes("Outer containers sold")
 print("PASS: Crystal Cavern sack sold packed, chest selectors refreshed, loose gear untouched")
+
+-- Simulate GMCP separately from command echoes. No movement while waiting.
+local function arrive(command, room)
+    expect(command)
+    wait(2)
+    assert(#queue==0)
+    gmcp.Room.Info.num=room
+    wait(1)
+end
+local function toSkugz()
+    arrive("go door",1394)
+    arrive("west",1396); arrive("west",1397); arrive("west",1414)
+    arrive("go stall",5133)
+end
+local function toRurik()
+    arrive("go exit",1414)
+    arrive("east",1397); arrive("east",1396); arrive("east",1394)
+    arrive("go door",1415)
+end
+local function closed(name) return "A closed "..name end
+local function click(name,fee)
+    reply("The locksmith accepts your "..fee.."sp, pulls out a set of expensive looking locksmithing tools and unlocks the closed "..name.." with a small 'click' sound. The")
+    wait(2); assert(#queue==0)
+    reply("item is then returned to you.")
+end
+local function atPost(items)
+    startPacked(items)
+    huntInventory(items)
+end
+local function openLock(selector)
+    expect("open "..selector); reply("It's locked.")
+end
+local function number(n,word) return (n==1 and "" or n.." ")..word end
+local locks={
+    {"glossy platinum coffer",18},{"gold coffer",18},{"discolored bronze coffer",18},
+    {"nicked titanium box",20},{"rusted bronze coffer",18},{"titanium chest",1},
+    {"discolored steelwood coffer",18},{"gilded bronze chest",18},{"gilded chest",18},
+    {"glittering titanium box",8},{"blackened brass box",18},{"titanium chest",61},
+    {"old box",1},{"smooth iron chest",10},{"rusty iron box",8},{"old iron box",18},
+    {"titanium coffer",20},{"bronze coffer",18},{"delicate silver box",8},{"crude gold box",24},
+}
+gmcp.Room.Info.num=1415
+hunt("haggle off")
+local carried,idx={},{}
+for i,job in ipairs(locks) do
+    local noun=job[1]:match("(%w+)$")
+    idx[noun]=(idx[noun] or 0)+1
+    job.selector=number(idx[noun],noun)
+    carried[i]=closed(job[1])
+end
+local first={carried[1],carried[2],"An open darkened tigerskin sack"}
+startPacked({first[1],first[2],first[3],"A small mottled marble mortar","A broken short iron sword"})
+assert(tools.activeMode()=="sellhunt")
+hunt("status"); includes("RUNNING")
+expect("shop sell mortar confirm"); paid("small mottled marble mortar")
+huntInventory(first)
+openLock("coffer"); openLock("2 coffer")
+expect("look in sack");reply("Inside the open darkened tigerskin sack you see an open spotted tigerskin pouch.")
+expect("shop sell sack confirm");paid("open darkened tigerskin sack")
+for i=3,#locks do reply("The merchant hands the closed "..locks[i][1].." back to you.") end
+huntInventory(carried)
+for i=3,#locks do openLock(locks[i].selector) end
+toSkugz();huntInventory(carried)
+for _,job in ipairs(locks) do
+    expect("shop unlock "..job.selector)
+    reply("You step forward and speak with the proprietor...")
+    click(job[1],job[2])
+end
+toRurik();huntInventory(carried)
+for _,job in ipairs(locks) do
+    local word=job[1]:match("(%w+)$")
+    expect("open "..word);reply("You open the closed "..job[1]..".")
+    expect("look in "..word);reply("Inside the open "..job[1].." you see some gold coins, some silver coins, and a dark amulet.")
+    expect("shop sell "..word.." confirm");paid("open "..job[1])
+    reply("The merchant hands back the 26 silver coins you left inside.")
+    table.remove(carried,1)
+    huntInventory(carried)
+end
+done("Finished."); includes("341 sp");includes("Locks opened")
+print("PASS: two loose locks and eighteen returned, identical chests, verified route, 20 receipts and packed sales")
+
+-- SellAll sells loose gear before traveling, without inheriting SellHunt's toggle.
+tools.command("sellall","haggle on")
+local iron="old iron box"
+inventory({helm},{snake,bag,closed(iron),"broken bronze shield"})
+sale("snake"); paid(snake)
+huntInventory({closed(iron),"broken bronze shield"})
+assert(tools.activeMode()=="sellall")
+openLock("box")
+toSkugz();huntInventory({closed(iron),"broken bronze shield"})
+expect("shop unlock box")
+reply('The locksmith says, "Today is your lucky day!  There is no charge."  Pulling out a set of expensive looking locksmithing tools, the locksmith unlocks the closed')
+reply(iron.." with a small 'click' sound and hands it back to you.")
+toRurik();huntInventory({closed(iron),"broken bronze shield"})
+expect("open box");reply("You open the closed old iron box.")
+expect("look in box");reply("Inside the open old iron box you see some gold coins, some silver coins, and a mining pick.")
+expect("get coin from box");reply("You remove 2 gold coins from your open old iron box.")
+expect("get coin from box");reply("You remove 26 silver coins from your open old iron box.")
+expect("get mining from box");reply("You remove a mining pick from your open old iron box.")
+sale("mining");paid("mining pick")
+expect("look in box");reply("There is nothing inside that.")
+sale("box");paid("open old iron box")
+done("Finished."); includes("SellAll Summary");includes("Coins unpacked");includes("28")
+print("PASS: SellAll loose first, free unlock, both currencies, individual item and empty box haggled")
+
+-- The server is authoritative even when the HUD says it is daytime.
+DGHUD={controller={last_state={character={name="Tester"},clock={game_time="10:00 AM"}}}}
+atPost({box});openLock("box")
+toSkugz();huntInventory({box});expect("shop unlock box")
+reply("Darn!  The shop is closed right now!")
+toRurik();huntInventory({box});done("Remaining locks kept")
+DGHUD=nil
+atPost({box});openLock("box");arrive("go door",999);done("Unexpected room change")
+startPacked({box});openLock("box");done("Some contents or containers")
+gmcp.Room.Info.num=1415
+atPost({box});openLock("box");toSkugz();huntInventory({box})
+expect("shop unlock box");reply(">");done("No confirmed reply")
+gmcp.Room.Info.num=1415
+inventory({helm},{box});huntInventory({box});openLock("box")
+tools.command("sellall","status"); includes("RUNNING")
+tools.command("sellall",""); done("Stopped.")
+print("PASS: live closed reply, unexpected room, non-Rurik, timeout, SellAll stop")
+
+pickups("A blackened bronze full-plate mail is here.")
+expect("get full-plate"); reply("You pick up a blackened bronze full-plate mail.")
+done("Picked up 1. Left 0.")
+print("PASS: blackened bronze full-plate selects full-plate immediately")
+
+-- Nested bags stay last across fresh snapshots, even when returned first.
+tools.command("sellall","haggle off")
+local vault="A closed safety-deposit box"
+inventory({helm},{pouch,stained,bag,vault,snake})
+expect("shop sell snake confirm");paid(snake)
+huntInventory({pouch,stained,vault})
+expect("look in pouch");reply("Inside the open handmade pouch you see an open canvas sack.")
+expect("look in bag");reply("There is nothing inside that.")
+expect("shop sell bag confirm");paid("open stained doeskin bag")
+huntInventory({pouch,vault})
+expect("look in pouch");reply("Inside the open handmade pouch you see an open canvas sack.")
+expect("shop sell pouch confirm");paid("open handmade pouch")
+huntInventory({vault});done("Finished.")
+print("PASS: SellAll packed mode sells loose first, nested last and excludes safety-deposit boxes")
+
+local identical=closed("titanium chest")
+atPost({identical,identical})
+openLock("chest");openLock("2 chest");toSkugz()
+huntInventory({identical,identical})
+expect("shop unlock chest");click("titanium chest",1)
+expect("shop unlock 2 chest");reply("Darn!  The shop is closed right now!")
+toRurik();huntInventory({identical,identical})
+expect("open chest");reply("You open the closed titanium chest.")
+expect("look in chest");reply("There is nothing inside that.")
+expect("shop sell chest confirm");paid("open titanium chest")
+huntInventory({identical});openLock("chest");done("Some contents or containers")
+print("PASS: partial batch sells only the unlocked duplicate and does not travel again")
+
+hunt("haggle on")
+local many={closed(iron)}
+for i=1,20 do many[#many+1]="A broken helmet "..i end
+atPost(many);openLock("box");toSkugz();huntInventory(many)
+expect("shop unlock box");reply("Hmm...  It's not locked!")
+toRurik();huntInventory(many)
+expect("open box");reply("You open the closed old iron box.")
+expect("look in box");reply("Inside the open old iron box you see a mining pick.")
+expect("get mining from box");reply("You remove a mining pick from your open old iron box.")
+sale("mining");paid("mining pick")
+expect("look in box");reply("There is nothing inside that.")
+sale("box");paid("open old iron box");done("Finished.")
+print("PASS: already unlocked and 25 combined carried and equipped entries still allows haggling")

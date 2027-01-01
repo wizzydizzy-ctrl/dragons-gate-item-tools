@@ -59,6 +59,7 @@ def build(version, output):
     catalog = lua_function(HERE / "data" / "DragonGateItemSelectors.lua")
     engine = lua_function(HERE / "src" / "DragonGateItemTools.lua")
     sellhunt = lua_function(HERE / "src" / "SellHunt.lua")
+    smith = lua_function(HERE / "src" / "Skugz.lua")
     shared = lua_function(HERE / "data" / "DragonGateLootWords.lua")
     values = lua_function(HERE / "data" / "DragonGateLootValues.lua")
     status_box = lua_function(HERE / "StatusBox.lua")
@@ -66,7 +67,7 @@ def build(version, output):
     client = lua_function(HERE / "CoreClient.lua")
     game_data = lua_function(HERE / "GameData.lua")
     runtime = (bootstrap + f'initialize({{version = "{version}", catalog = ({catalog})(),'
-               f' engine = {engine}, sellhunt = {sellhunt}, sharedLoot = {shared},'
+               f' engine = {engine}, sellhunt = {sellhunt}, smith = {smith}, sharedLoot = {shared},'
                f' lootValues = ({values})(), statusBox = ({status_box})(), abbreviate = ({abbreviations})(), client = ({client})(), game = ({game_data})()}}, {functions})\n')
     installer_name = NAME + "Installer"
     installer = (

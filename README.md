@@ -41,13 +41,21 @@ sellall haggle off
 sellall stop
 ```
 
-`sellall` starts or stops selling. Use `sellall preview` to see which carried items are eligible. Starting scans your inventory and sells eligible items the shop accepts. Broken items, equipped gear, backpacks, and their contents are protected. Haggle mode is on by default and your choice is saved in the profile. If a sale is rejected, SellAll checks matching item positions with `look at` and retries when it can confirm the intended carried item. It skips items the shop confirms it won't buy. A room change or another inventory command stops the sale.
+`sellall` starts or stops selling. Use `sellall preview` to see which carried items are eligible. Starting scans your inventory and sells eligible items the shop accepts. Broken items, equipped gear, backpacks, and their contents are protected. Haggle mode is on by default and your choice is saved in the profile. If a sale is rejected, SellAll checks matching item positions with `look at` and retries when it can confirm the intended carried item. It skips items the shop confirms it won't buy. An unexpected room change or a conflicting inventory command stops the sale.
 
 Stay present and able to respond while using Item Tools. See the [Dragon’s Gate Rules of Conduct](https://dragons-gate.com/legal/rules/).
 
 SellAll, GetAll and SellHunt use one loot table. TheHunt and GrindTurning read the same table when Item Tools is installed. Pickup, drop and sale words have separate entries because the game can accept different words for the same item. Run `sellall update` once to update the shared table. Known room loot is sorted by base value after coins.
 
 Known failed words are skipped in later sessions. Capacity, weight, and merchant refusals leave the word lists alone.
+
+## At Rurik’s Trading Post
+
+**Stow valuables in your personal backpack before starting.** In room 1415, both sale commands try eligible loose items before containers. This includes \`sellhunt\` when you carry a loot container. Without a loot container, \`sellhunt\` leaves loose items alone. Packed sales try simple containers first and bags containing other containers last. The trader can hand back more items than you have room for, so leave space.
+
+When the remaining loot includes locked containers, the script walks to Skugz (5133). **Unlocks can cost silver.** The first real unlock checks availability. The script checks inventory, waits for each receipt and the returned container, and walks back to Rurik’s when done or when Skugz declines. It leaves unresolved locks alone. Unexpected rooms or uncertain replies stop the run. Newly exposed locks can trigger up to three trips in total.
+
+Back at Rurik’s, the script scans inventory again. With haggling on it takes out coins, sells individual items and verifies the container is empty before selling it. With haggling off it sells the unlocked containers packed. Neither mode opens personal backpacks or safety deposit boxes. Other shops do not start a locksmith trip.
 
 ## Sell hunt loot
 
@@ -74,15 +82,15 @@ sellhunt haggle off
 sellhunt start
 ```
 
-SellHunt checks each carried outer container and sends `shop sell <container> confirm`. It leaves nested bags and loot inside, waits for payment, and checks inventory again before selling another container. It skips returned items for the rest of the run. The summary lists outer containers sold, total proceeds, and any returns or discards the merchant reports.
+SellHunt checks each carried outer container and sends `shop sell <container> confirm`. It leaves nested bags and loot inside, waits for payment, and checks inventory again before selling another container. At Rurik’s it checks returned locked containers for the locksmith trip. The summary lists outer containers sold, total proceeds, and any returns or discards the merchant reports.
 
 **Check what you pack.** The merchant can hand back coins and rejected boxes. The merchant can also throw away items such as food and canteens. SellHunt skips equipped items, backpacks, broken gear and known locked containers. It also skips a bag when a protected item is visible directly inside. It cannot check deeper layers without unpacking them. Keep valuables, broken gear and personal backpacks outside every bag you plan to sell.
 
 ### Haggle each item
 
-With haggling on, SellHunt opens carried loot containers, retrieves their contents one at a time, and waits for each merchant reply. It unpacks nested containers in turn. It sells a container only after the game confirms it is empty. Locked containers and items a merchant refuses stay behind. Pre-existing loose inventory stays out of the sale. The summary lists items and containers sold, payment, coins recovered, and known leftovers.
+With haggling on, SellHunt opens carried loot containers, retrieves their contents one at a time, and waits for each merchant reply. It unpacks nested containers in turn. It sells a container only after the game confirms it is empty. At other shops, SellHunt skips locked containers and pre-existing loose inventory. The summary lists items and containers sold, payment, coins recovered, and known leftovers.
 
-Both modes retry safe keywords after a missing-item reply and remember successful sale words. A timeout stops the run to avoid a duplicate sale. You can chat and look around during a sale. Changing rooms or issuing an inventory or shop transaction stops the run.
+Both modes retry safe keywords after a missing-item reply and remember successful sale words. A timeout stops the run to avoid a duplicate sale. You can chat and look around during a sale. Unexpected movement or a conflicting inventory or shop transaction stops the run.
 
 ## Status and updates
 
