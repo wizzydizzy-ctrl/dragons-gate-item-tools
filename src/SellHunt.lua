@@ -56,6 +56,11 @@ local function sameLootItem(a, b)
     return a == b or (api.coins(a) and api.coins(b) and a:gsub("s$", "") == b:gsub("s$", ""))
 end
 
+local function packCount(job, name)
+    local packs = DGCore and DGCore.modules and DGCore.modules.huntPacks
+    return packs and packs.count and packs.count(job.items,name) or (job.items[name] or 0)
+end
+
 local function select(rows, target, words, selling, allowEquippedOffset, uniqueCarried, unpacking)
     for _, word in ipairs(words) do
         local count, safe, targetCount = 0, true
@@ -355,17 +360,20 @@ local function scanBackpacks(c)
 end
 
 local function packWord(c,job,name)
-    local group = c.packContents[job.name]
-    if group[name] ~= 1 or not c.packApi.allowed(name) or c.packMiss[name] or c.refused[name]
+    local total = 0
+    for _,other in ipairs(c.packList) do
+        if other.name == job.name then total = total + packCount(other,name) end
+    end
+    if total ~= c.book.data[job.name].loot[name] or not c.packApi.allowed(name) or c.packMiss[name] or c.refused[name]
         or api.broken(name) or api.protected(name) then return end
-    for _,p in pairs(c.book.data) do if p.base[name] then return end end
+    for _,p in pairs(c.book.data) do if p.base[name] or p.base[name.."s"] then return end end
     for _,row in ipairs(c.rows) do if row.name == name then return end end
     local choices = api.unpackSelectors(name)
     if container({name=name}) then table.insert(choices,1,containerWord(name)) end
     for _,word in ipairs(choices) do
         local safe = word:match("^[a-z][a-z0-9'-]*$") and word~="backpack"
         for other in pairs(job.items) do
-            if other~=name and api.matchesSelector(other,word,false,true) then safe=false; break end
+            if other~=name and other~=name.."s" and api.matchesSelector(other,word,false,true) then safe=false; break end
         end
         if safe then return word end
     end
@@ -379,8 +387,8 @@ local function nextPack(c)
         return issue("pack inspect","look in "..job.selector)
     end
     for _,dest in ipairs(c.packList) do
-        for name in pairs(dest.items) do
-            if c.book.data[dest.name].loot[name] then
+        for name in pairs(c.book.data[dest.name].loot) do
+            if packCount(dest,name) > 0 then
                 local word = packWord(c,dest,name)
                 if word then
                     if c.preview then say("Confirmed hunt loot in "..dest.selector.." - "..name)

@@ -889,6 +889,29 @@ if DGCore and DGCore.modules.huntPacks then
             assert(ticket.finished)
             DGCombatPackages=previous
             print("PASS: GrindTurning sale skips unrelated containers and loose items, including manual SellHunt")
+            if api.storesStartingInventory then
+                local proof = {backpack={name=bag,items={["iron shield"]=1}}, ["2 backpack"]={name=bag,items={}}}
+                assert(ledger:beginRun(rows,proof,"grindturning",true))
+                local item = "wooden club"
+                local job = {name=bag,item=item,copies=2,starting=true}
+                for _=1,2 do
+                    assert(ledger:transfer(job,"You place the wooden club within your open large leather backpack.",false))
+                end
+                proof["2 backpack"].items["wooden clubs"]=2
+                assert(api.load("Tester"):beginRun(rows,proof,"grindturning",true))
+                startPacked({opened("personal linen bag")})
+                for remaining=2,1,-1 do
+                    inside("backpack",bag,"an iron shield")
+                    inside("2 backpack",bag,remaining==2 and "2 wooden clubs" or "a wooden club")
+                    expect("get club from 2 backpack")
+                    reply("You remove the wooden club from your open large leather backpack.")
+                    huntInventory({"A wooden club",opened("personal linen bag")})
+                    sale("club");paid(item)
+                end
+                done("Finished.")
+                assert(not api.load("Tester"):pending())
+                print("PASS: duplicate starting loot is packed, restored and sold one copy at a time")
+            end
         end
     end
 end
