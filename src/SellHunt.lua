@@ -1214,7 +1214,10 @@ function sellhunt.command(action, sellAll, loose)
         local text = command:lower():match("^%s*(.-)%s*$")
         local verb = text:match("^(%a+)%f[%A]")
         local looking = verb == "l" or verb == "look" or verb == "examine"
-        if (looking or verb=="inv" or verb=="inventory") and (current.phase=="pack inspect" or current.phase=="pack next") then
+        -- A HUD inventory report cannot change already inspected pack contents.
+        -- Only an overlapping container view can be mistaken for a pack reply.
+        local containerView = looking and text:match("^%a+%s+in%s")
+        if containerView and current.phase=="pack inspect" then
             current.drainViewUntil = getEpoch()+1
             current.packsRead = false
             return advance("scan")
