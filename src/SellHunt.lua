@@ -146,6 +146,7 @@ local function stop(reason, finished)
     if not state then return end
     local current = state
     state = nil
+    if current.tripSale then current.tripSale.finished = finished == true end
     if current.timer then killTimer(current.timer) end
     if current.trigger then killTrigger(current.trigger) end
     for _, handler in ipairs(current.handlers) do killAnonymousEventHandler(handler) end
@@ -952,7 +953,7 @@ local function tick()
     local refresh = hudRefresh()
     if refresh and (refresh.active or (refresh.pack and refresh.pack.request)) then return end
     if current.trip then
-        if api.busy() then return stop("Another activity started during the locksmith trip.") end
+        if api.busy(current.tripSale) then return stop("Another activity started during the locksmith trip.") end
         return smith.tick(current)
     end
     if current.restart and not current.unpacked then
@@ -1025,7 +1026,7 @@ function sellhunt.command(action, sellAll, loose)
         return say("sellhunt haggle [on|off] toggles between unpacking each item (on) and selling packed containers (off).")
     end
     if state then return say("Already running. Use sellhunt stop.") end
-    if api.busy() then return say("Stop other item and combat scripts first.") end
+    if api.busy(loose and loose.tripSale) then return say("Stop other item and combat scripts first.") end
     local player, room = api.character(), api.roomNumber()
     if not player or not room then return say("Wait for character and room data to load.") end
     local now = getEpoch()
@@ -1046,6 +1047,7 @@ function sellhunt.command(action, sellAll, loose)
         current.packMiss = {}
     end
     if loose then
+        current.tripSale = loose.tripSale
         current.startedAt, current.packed = loose.startedAt, not loose.haggle
         for _, payment in ipairs(loose.payouts) do trackPayout(current, payment) end
         if not current.packed then

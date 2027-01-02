@@ -195,10 +195,11 @@ local function status(selling)
     say("v" .. tools.version .. ". " .. text .. " Haggle " .. (tools.haggle and "on." or "off."))
 end
 
-local function stop(reason)
+local function stop(reason, finished)
     local state = running
     if not state then return end
     running = nil
+    if state.tripSale and finished ~= "handoff" then state.tripSale.finished = finished == true end
     if state.timer then killTimer(state.timer) end
     if state.trigger then killTrigger(state.trigger) end
     for _, handler in ipairs(state.handlers) do killAnonymousEventHandler(handler) end
@@ -214,7 +215,7 @@ local function finish()
         end
     end
     local skipped = #state.items
-    stop()
+    stop(nil, state.deferred and "handoff" or true)
     say(("%s %d. Left %d."):format(verb, state.done, skipped))
     if skipped > 0 then
         local names = {}
@@ -225,7 +226,9 @@ local function finish()
     end
     if state.deferred then
         say("Checking the remaining loot containers.")
+        local ticket = state.tripSale
         sellhunt.command("start", not state.huntSale, state)
+        if ticket and not sellhunt.isRunning() and ticket.finished == nil then ticket.finished = false end
     end
 end
 
@@ -450,7 +453,27 @@ local function plan(state)
             state.protectedNames[item.name] = true
         end
     end
-    if state.huntSale and not state.deferred and sellhunt.hasDeposits(state.character) then
+    -- A Wet Bar trip can have loose drops and no loot bag. In that case
+    -- only unique, confirmed pickups qualify. Ordinary SellHunt still requires
+    -- a container or a recorded deposit before starting at the post.
+    if state.tripSale then
+        if not state.sawEquipped or state.section ~= "carried" then
+            return stop("Incomplete inventory at the trading post.")
+        end
+        if not state.deferred then
+            local seen = {}
+            for _, item in ipairs(state.items) do
+                local name = item.name
+                if seen[name] or not state.tripSale.pickups[name] or item.quantity > 1 then
+                    state.protectedNames[name] = true
+                    item.reason = "unverified or duplicate pickup"
+                    if seen[name] then seen[name].reason = item.reason end
+                end
+                seen[name] = item
+            end
+            if sellhunt.hasDeposits(state.character) then state.deferred = true end
+        end
+    elseif state.huntSale and not state.deferred and sellhunt.hasDeposits(state.character) then
         -- A ledger alone never authorizes selling unrelated loose gear.
         state.deferred, state.items = true, {}
         if state.section == "carried" and state.sawEquipped and not state.inventoryDirty then
@@ -458,7 +481,7 @@ local function plan(state)
         end
         return finish()
     end
-    if state.huntSale and not state.deferred then
+    if state.huntSale and not state.tripSale and not state.deferred then
         return stop("SellHunt. No carried loot containers. Loose inventory left alone.")
     end
     local list = {}
@@ -469,7 +492,7 @@ local function plan(state)
             elseif protected(item.name) then item.reason = "protected container"
             elseif not state.selling then item.reason = "food"
             elseif item.broken then item.reason = "broken"
-            else item.reason = "same name as equipped or broken gear" end
+            else item.reason = item.reason or "same name as equipped or broken gear" end
         else
             item.candidates = {}
             for _, key in ipairs(selectors(item.name, state.selling)) do
@@ -568,7 +591,8 @@ local function observeInventory(state, line)
         if broken(line) or protected(name) then state.protectedNames[name] = true end
         state.equipped[#state.equipped + 1] = name
     elseif name ~= "" then
-        state.items[#state.items + 1] = {name = name, next = 1, broken = broken(line)}
+        state.items[#state.items + 1] = {name = name, next = 1, broken = broken(line),
+            quantity = game and game.quantity(label) or tonumber(label:match("^%s*(%d+)%s+")) or 1}
     end
 end
 
@@ -702,11 +726,11 @@ local function tick()
     state.sending = false
 end
 
-local function activeCombat()
+local function activeCombat(ticket)
     if OldCemeteryHunt and OldCemeteryHunt.running then return true end
     if GrindShield and GrindShield.isRunning and GrindShield.isRunning() then return true end
     for _, entry in pairs(DGCombatPackages and DGCombatPackages.entries or {}) do
-        if entry.isRunning() then return true end
+        if entry.isRunning() and not (ticket and entry == ticket.owner and entry.isSelling()) then return true end
     end
     return false
 end
@@ -718,10 +742,10 @@ sellhunt = makeSellHunt and makeSellHunt({
     unpackSelectors = function(name) return selectors(name, false, false, true) end,
     character = character, roomNumber = roomNumber, updateRoundtime = updateRoundtime,
     statusBox = statusBox, version = tools.version,
-    busy = function() return running ~= nil or activeCombat() end,
+    busy = function(ticket) return running ~= nil or activeCombat(ticket) end,
 })
 
-local function start(selling, preview, huntSale)
+local function start(selling, preview, huntSale, ticket)
     if sellhunt and sellhunt.isRunning() then return say("SellHunt is active. Use sellhunt stop first.") end
     if running then
         if running.selling == selling then return status(selling) end
@@ -730,9 +754,9 @@ local function start(selling, preview, huntSale)
     end
     local name, room = character(), roomNumber()
     if not name or not room then return say("Wait for character and room data to load, then retry.") end
-    if huntSale and activeCombat() then return say("Stop other item and combat scripts first.") end
+    if huntSale and activeCombat(ticket) then return say("Stop other item and combat scripts first.") end
     local state = { selling = selling, preview = preview, room = room, character = name,
-        huntSale = huntSale, haggle = tools.haggle, startedAt = getEpoch(), payouts = {},
+        huntSale = huntSale, tripSale = ticket, haggle = tools.haggle, startedAt = getEpoch(), payouts = {},
         phase = (selling or preview) and "scan" or "count", inventoryCount = 0,
         items = {}, protectedNames = {}, equipped = {}, equippedOffsets = {},
         tried = {}, handlers = {}, done = 0,
@@ -796,6 +820,18 @@ local function start(selling, preview, huntSale)
     end)
     state.timer = tempTimer(0.25, tick, true)
     tick()
+end
+
+-- Keep the normal combat interlock for manual sales and every other
+-- script. Grant one sale to the suspended Wet Bar run, including Skugz.
+function tools.startTurningSale(owner, pickups)
+    local entries = DGCombatPackages and DGCombatPackages.entries
+    if not owner or not entries or entries.GrindTurning ~= owner or not owner.isSelling
+        or not owner.isSelling() or not owner.isRunning() or not sellhunt
+        or tools.isRunning() or roomNumber() ~= 1415 then return end
+    local ticket = {owner = owner, pickups = pickups or {}}
+    start(true, false, true, ticket)
+    if running and running.tripSale == ticket then return ticket end
 end
 
 local itemCommands = "start stop status/stats help check update rollback preview"

@@ -51,11 +51,17 @@ Known failed words are skipped in later sessions. Capacity, weight, and merchant
 
 ## At Rurik’s Trading Post
 
-**Stow valuables in your personal backpack before starting.** In room 1415, both sale commands try eligible loose items before containers. This includes \`sellhunt\` when you carry a loot container. Without a loot container, \`sellhunt\` leaves loose items alone. Packed sales try simple containers first and bags containing other containers last. The trader can hand back more items than you have room for, so leave space.
+**Stow valuables in your personal backpack before starting.** In room 1415, both sale commands try eligible loose items before containers. This includes `sellhunt` when you carry a loot container. When started manually without a loot container, `sellhunt` leaves loose items alone. Packed sales try simple containers first and bags containing other containers last. The trader can hand back more items than you have room for, so leave space.
 
 When the remaining loot includes locked containers, the script walks to Skugz (5133). **Unlocks can cost silver.** The first real unlock checks availability. The script checks inventory, waits for each receipt and the returned container, and walks back to Rurik’s when done or when Skugz declines. It leaves unresolved locks alone. Unexpected rooms or uncertain replies stop the run. Newly exposed locks can trigger up to three trips in total.
 
 Back at Rurik’s, the script scans inventory again. With haggling on it takes out coins, sells individual items and verifies the container is empty before selling it. With haggling off it sells the unlocked containers packed. Neither mode opens personal backpacks or safety deposit boxes. Other shops do not start a locksmith trip.
+
+### Automated Wet Bar sales
+
+A Wet Bar trip can start one SellHunt run at Rurik’s while training is paused. It uses the saved `sellhunt haggle` setting. Regular loose and container sales apply when you carry a loot container. Without one, only unique loose pickups confirmed by the training session are eligible in addition to any recorded backpack loot. Equipped items, broken gear and personal backpacks stay protected.
+
+The trip waits for the sale to finish, including any locksmith visit. An item the merchant refuses can stay behind. Using `sellhunt stop` cancels the trip before banking. A manual sale still requires combat scripts to be stopped.
 
 ## Sell hunt loot
 

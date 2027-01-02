@@ -715,6 +715,54 @@ empty("sack",hemp)
 done("Finished.")
 print("PASS: mixed arrow and bolt quivers are removed and sold independently")
 
+-- A single SellHunt handoff is the only exception to the combat interlock.
+do
+    local previous=DGCombatPackages
+    local owner={isRunning=function() return true end, isSelling=function() return true end}
+    DGCombatPackages={entries={GrindTurning=owner}}
+    gmcp.Room.Info.num=1415
+    hunt("haggle on")
+    hunt("start")
+    done("Stop other item and combat scripts first")
+    DGCombatPackages.entries.Other={isRunning=owner.isRunning}
+    assert(not tools.startTurningSale(owner,{}))
+    DGCombatPackages.entries.Other=nil
+    gmcp.Room.Info.num=1776
+    assert(not tools.startTurningSale(owner,{}))
+    gmcp.Room.Info.num=1415
+    local ticket=assert(tools.startTurningSale(owner,{["mining pick"]=true,["iron shield"]=true}))
+    huntInventory({"A mining pick","An iron shield","An iron shield","A short iron mace"})
+    sale("mining");paid("mining pick")
+    done("Sold 1.")
+    assert(ticket.finished)
+    ticket=assert(tools.startTurningSale(owner,{}))
+    huntInventory({"A mining pick",opened(cloth)})
+    sale("mining");paid("mining pick")
+    huntInventory({opened(cloth)})
+    assert(ticket.finished==nil and tools.activeMode()=="sellhunt")
+    empty("bag",cloth)
+    done("Finished.")
+    assert(ticket.finished)
+    ticket=assert(tools.startTurningSale(owner,{}))
+    huntInventory({opened(cloth)})
+    expect("look in bag")
+    hunt("stop")
+    assert(ticket.finished==false and not tools.isRunning())
+    ticket=assert(tools.startTurningSale(owner,{}))
+    expect("inventory")
+    reply("Items equipped:")
+    reply("A closed ribbon tied satin clerical bag [0.1 lbs] (on belt)")
+    reply("Items carried:")
+    reply("An open large leather backpack [23.5 lbs]")
+    reply("A closed raccoonskin pack [2.5 lbs]")
+    reply("A closed ribbon tied satin clerical bag [0.1 lbs]")
+    reply("Your inventory totals 38.2 lbs.")
+    done("Left behind             ribbon tied satin clerical bag")
+    assert(ticket.finished)
+    DGCombatPackages=previous
+    print("PASS: Wet Bar handoff, manual sale interlock, loose loot, duplicates, bags, cancellation and equipped collision")
+end
+
 if DGCore and DGCore.modules.huntPacks then
     local api, label, name = DGCore.modules.huntPacks, "large leather backpack", "mining pick"
     local book = assert(api.load("Tester"))
