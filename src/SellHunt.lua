@@ -339,12 +339,23 @@ local function scanBackpacks(c)
         c.blocked, c.skipPacks = true,true
         return false
     end
-    c.packList, c.packContents = {}, {}
+    local available = c.packApi.list(c.rows)
+    local signature = {}
+    for index,job in ipairs(available) do
+        signature[index] = job.selector.."/"..job.name
+    end
+    signature = table.concat(signature,"|")
+    if c.packList and c.packsRead and c.packSignature == signature then
+        advance("pack next")
+        return true
+    end
+    c.packSignature, c.packsRead = signature, false
+    c.packList = {}
     local expected = {}
     for name,info in pairs(c.book.data) do
         if next(info.loot) then expected[name] = info.copies end
     end
-    for _,job in ipairs(c.packApi.list(c.rows)) do
+    for _,job in ipairs(available) do
         local info = c.book.data[job.name]
         if info and job.copies==info.copies and next(info.loot) then
             c.packList[#c.packList+1] = job
@@ -414,6 +425,7 @@ local function nextPack(c)
         c.pack = job
         return issue("pack inspect","look in "..job.selector)
     end
+    c.packsRead = true
     for _,dest in ipairs(c.packList) do
         for name in pairs(c.book.data[dest.name].loot) do
             if packCount(dest,name) > 0 then
@@ -436,6 +448,30 @@ local function nextPack(c)
     return advance("next bag")
 end
 
+local function deductPackItem(job)
+    local item = job.item
+    local function matches(name)
+        return name == item or name == item.."s"
+    end
+    local name
+    if job.ordered then
+        for index,row in ipairs(job.ordered) do
+            if matches(row.name) then
+                name = row.name
+                row.quantity = row.quantity - 1
+                if row.quantity == 0 then table.remove(job.ordered,index) end
+                break
+            end
+        end
+    else
+        name = job.items[item] and item or item.."s"
+    end
+    if not name or not job.items[name] then return false end
+    local remaining = job.items[name]-1
+    job.items[name] = remaining > 0 and remaining or nil
+    return true
+end
+
 local function packReply(c,line)
     local job = c.pack
     if c.phase == "pack inspect" then
@@ -444,13 +480,13 @@ local function packReply(c,line)
         if rows then
             job.items = rows
             job.ordered = ordered
-            c.packApi.merge(c.packContents,job,rows)
             return advance("pack next")
         end
     elseif c.phase == "pack extract" then
         local ok = c.book:transfer(job,line,true)
         if ok==false then return stop("Unconfirmed backpack withdrawal. Check the item before selling.") end
         if ok then
+            if not deductPackItem(job) then c.packsRead = false end
             local item = {name=job.item}
             if c.turningItems then c.turningItems[item.name] = true end
             if container(item) then
@@ -466,7 +502,10 @@ local function packReply(c,line)
             local misses = c.packMiss[job.item] or {}
             misses[job.selector.."/"..job.word] = true
             c.packMiss[job.item] = misses
-            return advance("scan")
+            job.text = nil
+            c.packIndex = #c.packList
+            c.packsRead = false
+            return issue("pack inspect","look in "..job.selector)
         end
     end
 end
@@ -1177,6 +1216,7 @@ function sellhunt.command(action, sellAll, loose)
         local looking = verb == "l" or verb == "look" or verb == "examine"
         if (looking or verb=="inv" or verb=="inventory") and (current.phase=="pack inspect" or current.phase=="pack next") then
             current.drainViewUntil = getEpoch()+1
+            current.packsRead = false
             return advance("scan")
         end
         local retry = looking and inspectPhases[current.phase]

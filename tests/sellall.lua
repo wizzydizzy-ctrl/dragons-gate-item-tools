@@ -901,8 +901,10 @@ if DGCore and DGCore.modules.huntPacks then
                 assert(api.load("Tester"):beginRun(rows,proof,"grindturning",true))
                 startPacked({opened("personal linen bag")})
                 for remaining=2,1,-1 do
-                    inside("backpack",bag,"an iron shield")
-                    inside("2 backpack",bag,remaining==2 and "2 wooden clubs" or "a wooden club")
+                    if remaining==2 then
+                        inside("backpack",bag,"an iron shield")
+                        inside("2 backpack",bag,"2 wooden clubs")
+                    end
                     expect("get club from 2 backpack")
                     reply("You remove the wooden club from your open large leather backpack.")
                     huntInventory({"A wooden club",opened("personal linen bag")})
