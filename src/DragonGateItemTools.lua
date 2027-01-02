@@ -39,6 +39,7 @@ local function protected(name)
     local guard = running and running.huntGuard or (sellhunt and sellhunt.guard())
     if guard and guard.names[guard.clean(name)] then return true end
     return name:match("%f[%a]backpacks?%f[%A]") or name:match("%f[%a]packs?%f[%A]$")
+        or name:match("%f[%a]knapsacks?%f[%A]$")
         or name:match("%f[%a]safety[%s%-]+deposit%s+box%f[%A]")
 end
 
