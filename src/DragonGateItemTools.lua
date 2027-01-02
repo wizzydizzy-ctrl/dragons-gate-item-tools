@@ -43,6 +43,13 @@ local function protected(name)
         or name:match("%f[%a]safety[%s%-]+deposit%s+box%f[%A]")
 end
 
+local function verifiedSaleOverlap(target, other, word)
+    local row = catalog[target]
+    local exceptions = row and row.shopPrefixExceptions and row.shopPrefixExceptions[word]
+    return exceptions and exceptions[other] == true
+        and not (" "..other.." "):find(" "..word.." ",1,true)
+end
+
 local function broken(name)
     return name:lower():match("%f[%a]broken%f[%A]") ~= nil
 end
@@ -761,6 +768,7 @@ sellhunt = makeSellHunt and makeSellHunt({
     catalog = catalog, selectors = selectors, matchesSelector = matchesSelector, ordinal = ordinal, sharedLoot = sharedLoot,
     unpackSelectors = function(name) return selectors(name, false, false, true) end,
     character = character, roomNumber = roomNumber, updateRoundtime = updateRoundtime,
+    verifiedSaleOverlap = verifiedSaleOverlap,
     statusBox = statusBox, version = tools.version,
     busy = function(ticket) return running ~= nil or activeCombat(ticket) end,
 })

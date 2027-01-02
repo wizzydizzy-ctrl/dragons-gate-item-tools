@@ -66,7 +66,9 @@ local function select(rows, target, words, selling, allowEquippedOffset, uniqueC
         local count, safe, targetCount = 0, true
         for _, row in ipairs(rows) do
             local equippedTarget = row.equipped and not row.broken and not api.protected(row.name) and target.name
-            if row == target or api.matchesSelector(row.name, word, selling, unpacking, equippedTarget) then
+            local knownOverlap = selling and row.equipped and not row.broken and api.verifiedSaleOverlap
+                and api.verifiedSaleOverlap(target.name,row.name,word)
+            if row == target or (not knownOverlap and api.matchesSelector(row.name, word, selling, unpacking, equippedTarget)) then
                 if protected(row) or row.broken or (row.equipped and not allowEquippedOffset)
                     or (uniqueCarried and not row.equipped and row ~= target) then
                     safe = false
@@ -364,18 +366,44 @@ local function packWord(c,job,name)
     for _,other in ipairs(c.packList) do
         if other.name == job.name then total = total + packCount(other,name) end
     end
-    if total ~= c.book.data[job.name].loot[name] or not c.packApi.allowed(name) or c.packMiss[name] or c.refused[name]
+    if total ~= c.book.data[job.name].loot[name] or not c.packApi.allowed(name) or c.refused[name]
         or api.broken(name) or api.protected(name) then return end
     for _,p in pairs(c.book.data) do if p.base[name] or p.base[name.."s"] then return end end
     for _,row in ipairs(c.rows) do if row.name == name then return end end
     local choices = api.unpackSelectors(name)
+    local catalogRow = api.catalog[name] or {}
+    for index = #(catalogRow.pack or {}), 1, -1 do
+        table.insert(choices, 1, catalogRow.pack[index])
+    end
     if container({name=name}) then table.insert(choices,1,containerWord(name)) end
     for _,word in ipairs(choices) do
         local safe = word:match("^[a-z][a-z0-9'-]*$") and word~="backpack"
         for other in pairs(job.items) do
             if other~=name and other~=name.."s" and api.matchesSelector(other,word,false,true) then safe=false; break end
         end
-        if safe then return word end
+        local selected
+        if safe then
+            selected = word
+        elseif job.ordered then
+            local position, allVerified, first = 0, true, nil
+            for _,row in ipairs(job.ordered) do
+                local rowName = row.name
+                local target = rowName == name or rowName == name.."s"
+                if target or api.matchesSelector(rowName,word,false,true) then
+                    local known = api.catalog[rowName] or {}
+                    local confirmed = (known.pack and known.pack[1]) or (known.container and known.container[1])
+                        or (known.drop and known.drop[1])
+                    -- Count numbered variants only for a shared, confirmed noun.
+                    if confirmed ~= word and not target then allVerified = false; break end
+                    if api.protected(rowName) then allVerified = false; break end
+                    if target and not first then first = position + 1 end
+                    position = position + row.quantity
+                end
+            end
+            if first and allVerified then selected = api.ordinal(first,word) end
+        end
+        local misses = c.packMiss[name] or {}
+        if selected and not misses[job.selector.."/"..selected] then return selected end
     end
 end
 
@@ -393,7 +421,7 @@ local function nextPack(c)
                 if word then
                     if c.preview then say("Confirmed hunt loot in "..dest.selector.." - "..name)
                     else
-                        c.pack, dest.item = dest, name
+                        c.pack, dest.item, dest.word = dest, name, word
                         return issue("pack extract","get "..word.." from "..dest.selector)
                     end
                 end
@@ -411,10 +439,11 @@ end
 local function packReply(c,line)
     local job = c.pack
     if c.phase == "pack inspect" then
-        local rows = c.packApi.contents(job,line)
+        local rows, ordered = c.packApi.contents(job,line)
         if rows==false then return stop("Could not verify backpack contents. No extraction attempted.") end
         if rows then
             job.items = rows
+            job.ordered = ordered
             c.packApi.merge(c.packContents,job,rows)
             return advance("pack next")
         end
@@ -434,7 +463,9 @@ local function packReply(c,line)
             return advance("scan")
         end
         if line:match("^i don't see ") or line:match("^sorry, but ") or line:match("^you can't ") then
-            c.packMiss[job.item] = true
+            local misses = c.packMiss[job.item] or {}
+            misses[job.selector.."/"..job.word] = true
+            c.packMiss[job.item] = misses
             return advance("scan")
         end
     end

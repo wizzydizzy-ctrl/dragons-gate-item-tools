@@ -911,6 +911,25 @@ if DGCore and DGCore.modules.huntPacks then
                 done("Finished.")
                 assert(not api.load("Tester"):pending())
                 print("PASS: duplicate starting loot is packed, restored and sold one copy at a time")
+                local competing = {["sturdy reinforced leather hood"]=1,["bone studded bearskin hood"]=1}
+                assert(ledger:beginRun(rows,proof,"grindturning",true))
+                for name in pairs(competing) do
+                    assert(ledger:transfer({name=bag,item=name,copies=2,starting=true},
+                        "You place the "..name.." within your open large leather backpack.",false))
+                end
+                startPacked({})
+                inside("backpack",bag,"an iron shield")
+                inside("2 backpack",bag,"a sturdy reinforced leather hood and a bone studded bearskin hood")
+                wait(2)
+                local first = queue[1]
+                assert(first=="get hood from 2 backpack" or first=="get 2 hood from 2 backpack",tostring(first))
+                expect(first)
+                local chosen = first:match("get 2 ") and "bone studded bearskin hood" or "sturdy reinforced leather hood"
+                reply("You remove the "..chosen.." from your open large leather backpack.")
+                huntInventory({"A "..chosen})
+                sale("hood");paid(chosen)
+                hunt("stop")
+                print("PASS: numbered extraction resolves two verified hood matches")
             end
         end
     end
