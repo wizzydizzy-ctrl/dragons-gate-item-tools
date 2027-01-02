@@ -291,8 +291,8 @@ local function prepareSale(item, uniqueCarried)
     return true
 end
 
--- Search only recorded destinations. Re-read every matching copy before
--- each extraction so moving identical backpacks cannot redirect a sale.
+-- Inspect matching copies before the first extraction. Keep the contents
+-- current using confirmed withdrawals and recheck a pack after a miss.
 local function backpackBook(player)
     local api = DGCore and DGCore.modules and DGCore.modules.huntPacks
     local book = api and api.load(player)
