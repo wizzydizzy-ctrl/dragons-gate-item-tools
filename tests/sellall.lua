@@ -845,3 +845,29 @@ if DGCore and DGCore.modules.huntPacks then
     assert(api.load("Tester"):pending())
     print("PASS: nested packed sale, SellAll isolation, interruption, wrong receipt and missing copy")
 end
+
+if DGCore and DGCore.modules.huntPacks then
+    local api=DGCore.modules.huntPacks
+    local ledger=assert(api.load("Tester"))
+    if ledger.beginRun then
+        local rows={{name=bag,state="open"},{name=bag,state="open"},
+            {name="wooden club"},{name="personal linen bag"}}
+        assert(ledger:beginCheck())
+        assert(ledger:beginRun(rows,{backpack={name=bag,items={["iron shield"]=1}},
+            ["2 backpack"]={name=bag,items={}}}))
+        local personal=opened("personal linen bag")
+        gmcp.Room.Info.num=1415
+        for _,mode in ipairs({"on","off"}) do
+            hunt("haggle "..mode)
+            startPacked({personal,"A wooden club","An iron shield",opened(hemp),"A mining pick"})
+            if mode=="on" then sale("mining") else expect("shop sell mining confirm") end
+            paid("mining pick")
+            huntInventory({personal,"A wooden club","An iron shield",opened(hemp)})
+            expect("look in sack")
+            reply("Inside the open "..hemp.." you see a wooden club.")
+            done("Some contents or containers")
+        end
+        hunt("haggle on")
+        print("PASS: personal loose items and containers excluded from both sale modes")
+    end
+end

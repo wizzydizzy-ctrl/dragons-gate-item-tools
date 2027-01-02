@@ -12,6 +12,7 @@ if not catalog then
 end
 
 local tools = {
+    protectsStartingInventory = true,
     version = version or "1.1.0", haggle = not DGItemTools or DGItemTools.haggle ~= false,
     sellHuntHaggle = not DGItemTools or DGItemTools.sellHuntHaggle ~= false,
     -- Export the same references used by GetAll, SellAll and SellHunt.
@@ -34,6 +35,8 @@ local function normalize(value)
 end
 
 local function protected(name)
+    local guard = running and running.huntGuard or (sellhunt and sellhunt.guard())
+    if guard and guard.names[guard.clean(name)] then return true end
     return name:match("%f[%a]backpacks?%f[%A]") or name:match("%f[%a]packs?%f[%A]$")
         or name:match("%f[%a]safety[%s%-]+deposit%s+box%f[%A]")
 end
@@ -460,7 +463,7 @@ local function plan(state)
         if not state.sawEquipped or state.section ~= "carried" then
             return stop("Incomplete inventory at the trading post.")
         end
-        if not state.deferred then
+        if not state.deferred or state.huntGuard then
             local seen = {}
             for _, item in ipairs(state.items) do
                 local name = item.name
@@ -762,6 +765,9 @@ local function start(selling, preview, huntSale, ticket)
         tried = {}, handlers = {}, done = 0,
         delayUntil = 0, gmcpReadyAt = 0 }
     if huntSale then
+        local guard, problem = sellhunt.readGuard(name)
+        if problem then return say(problem) end
+        state.huntGuard = guard
         state.haggle = tools.sellHuntHaggle
         say("SellHunt at Rurik. Selling eligible loose items first, then loot containers.")
     end

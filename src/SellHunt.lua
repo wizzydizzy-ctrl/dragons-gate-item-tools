@@ -292,6 +292,33 @@ local function backpackBook(player)
     if book and book:pending() then return book, api end
 end
 
+-- Use the same protected names in Rurik's loose pass, preview, container
+-- selection, and every retry. SellAll retains its explicit inventory scope.
+function sellhunt.guard()
+    return state and state.huntGuard
+end
+
+function sellhunt.readGuard(player)
+    local packs = DGCore and DGCore.modules and DGCore.modules.huntPacks
+    local book = packs and packs.load(player)
+    if not book or not book.personal then
+        if player:match("^[a-zA-Z][a-zA-Z'%-]*$") then
+            local path = getMudletHomeDir().."/DragonGateCoreData/hunt-backpacks-"..player:lower()..".tsv"
+            local file = io.open(path,"rb")
+            if file then file:close() end
+            if file or (lfs and lfs.attributes(path,"mode")=="file") then
+                return nil,"Cannot verify the backpack record. Run dgcore update and check your bags."
+            end
+        end
+        return
+    end
+    if book:checking() then
+        return nil,"Backpack check incomplete. Open and carry every backpack, then restart the hunt or training with backpack on."
+    end
+    local names = book:personal()
+    if names then return {names=names, clean=packs.clean} end
+end
+
 function sellhunt.hasDeposits(player)
     return backpackBook(player) ~= nil
 end
@@ -306,11 +333,18 @@ local function scanBackpacks(c)
         return false
     end
     c.packList, c.packContents = {}, {}
+    local expected = {}
+    for name,info in pairs(c.book.data) do
+        if next(info.loot) then expected[name] = info.copies end
+    end
     for _,job in ipairs(c.packApi.list(c.rows)) do
         local info = c.book.data[job.name]
-        if info and job.copies==info.copies and next(info.loot) then c.packList[#c.packList+1] = job end
+        if info and job.copies==info.copies and next(info.loot) then
+            c.packList[#c.packList+1] = job
+            expected[job.name] = nil
+        end
     end
-    if #c.packList == 0 then
+    if #c.packList == 0 or next(expected) then
         say("Backpack missing, closed or changed. Check your backpacks and retry.")
         c.blocked, c.skipPacks = true,true
         return false
@@ -1029,9 +1063,14 @@ function sellhunt.command(action, sellAll, loose)
     if api.busy(loose and loose.tripSale) then return say("Stop other item and combat scripts first.") end
     local player, room = api.character(), api.roomNumber()
     if not player or not room then return say("Wait for character and room data to load.") end
+    local guard, problem
+    if not sellAll then
+        guard, problem = sellhunt.readGuard(player)
+        if problem then return say(problem) end
+    end
     local now = getEpoch()
     state = {
-        character = player, room = room, delayUntil = 0, gmcpReadyAt = 0,
+        character = player, room = room, delayUntil = 0, gmcpReadyAt = 0, huntGuard = guard,
         loose = loose and loose.done or 0, sellAll = sellAll, atPost = smith and room == 1415 and action ~= "preview",
         locks = {}, visited = {}, nestedNames = {}, handbacks = {}, trips = 0, fees = 0, unlocked = 0,
         packed = not settings.sellHuntHaggle, returned = {}, discarded = {},

@@ -59,7 +59,7 @@ Back at Rurik’s, the script scans inventory again. With haggling on it takes o
 
 ### Automated Wet Bar sales
 
-A Wet Bar trip can start one SellHunt run at Rurik’s while training is paused. It uses the saved `sellhunt haggle` setting. Regular loose and container sales apply when you carry a loot container. Without one, only unique loose pickups confirmed by the training session are eligible in addition to any recorded backpack loot. Equipped items, broken gear and personal backpacks stay protected.
+A Wet Bar trip can start one SellHunt run at Rurik’s while training is paused. It uses the saved `sellhunt haggle` setting. With a starting inventory record, only unique confirmed loose pickups qualify alongside eligible loot containers and confirmed backpack deposits. Without a record, ordinary loose and container sales apply when you carry a loot container. Equipped items, broken gear and personal backpacks stay protected.
 
 The trip waits for the sale to finish, including any locksmith visit. An item the merchant refuses can stay behind. Using `sellhunt stop` cancels the trip before banking. A manual sale still requires combat scripts to be stopped.
 
@@ -81,11 +81,11 @@ SellHunt saves this choice in your Mudlet profile independently of SellAll. Chan
 
 ### Retrieving recorded backpack loot
 
-After `dgcore update`, a hunt started with `thehunt backpack on` can record deposits for this character. Leave the same backpacks open, keep at least two inventory slots free, and run `sellhunt preview` at the shop. The preview reads the backpacks and lists eligible deposits without removing anything. Then run `sellhunt start`.
+After `dgcore update`, use `thehunt backpack on` or `grindturning backpack on` to record deposits for this character. Starting with storage on or enabling it during a run saves your starting inventory and checks every backpack. Keep the same backpacks open, leave at least two inventory slots free, and run `sellhunt preview` at the shop. The preview lists eligible deposits without removing anything. Then run `sellhunt start`.
 
 SellHunt checks all matching backpacks again before each withdrawal. It requires an exact recorded deposit, a unique item and a safe keyword. It verifies the game reply and checks inventory before selling. Containers follow your haggle setting. A changed backpack count, an unreadable record or ambiguous gear prevents automatic retrieval. The backpack itself is never sold. `sellall` never uses these records.
 
-Stopping or restarting a hunt keeps confirmed outstanding deposits. Turning off storage stops future deposits. Keep personal belongings out of loot bags, and avoid replacing a recorded item with an identical copy. The game provides descriptions without unique serial numbers. Standard shop rules for loose inventory still apply.
+SellHunt excludes starting gear and personal containers, including during the loose sale at Rurik’s. A partial scan blocks SellHunt until you open and carry every backpack and restart with storage on. Stopping or restarting keeps confirmed outstanding deposits. Turning off storage stops future deposits. Keep personal belongings out of loot bags, and avoid replacing a recorded item with an identical copy. The game provides descriptions without unique serial numbers. `sellall` keeps its separate rules for carried items.
 
 ### Sell packed containers
 
