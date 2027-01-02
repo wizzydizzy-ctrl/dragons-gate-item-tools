@@ -370,7 +370,9 @@ end
 local function safeSelector(state, key, targetName)
     if inWetBar(state) and (("bar"):sub(1, #key) == key or ("wet"):sub(1, #key) == key) then return false end
     for name in pairs(state.protectedNames) do
-        if matchesSelector(name, key, state.selling) then return false end
+        local equippedOnly = state.equippedNames[name] and not state.carriedNames[name]
+        if matchesSelector(name, key, state.selling)
+            and not (equippedOnly and state.selling and verifiedSaleOverlap(targetName,name,key)) then return false end
     end
     if not state.selling then return true end
 
@@ -478,9 +480,8 @@ local function plan(state)
             state.protectedNames[item.name] = true
         end
     end
-    -- A Wet Bar trip can have loose drops and no loot bag. In that case
-    -- only unique, confirmed pickups qualify. Ordinary SellHunt still requires
-    -- a container or a recorded deposit before starting at the post.
+    -- An automatic trip uses verified pickups. At the trading post, an
+    -- explicit SellHunt can sell eligible loose inventory and then unpack.
     if state.tripSale then
         if not state.sawEquipped or state.section ~= "carried" then
             return stop("Incomplete inventory at the trading post.")
@@ -500,16 +501,8 @@ local function plan(state)
             end
             if sellhunt.hasDeposits(state.character) then state.deferred = true end
         end
-    elseif state.huntSale and not state.deferred and sellhunt.hasDeposits(state.character) then
-        -- A ledger alone never authorizes selling unrelated loose gear.
-        state.deferred, state.items = true, {}
-        if state.section == "carried" and state.sawEquipped and not state.inventoryDirty then
-            state.initialInventory = state.inventoryLines
-        end
-        return finish()
-    end
-    if state.huntSale and not state.tripSale and not state.deferred then
-        return stop("SellHunt. No carried loot containers. Loose inventory left alone.")
+    elseif state.huntSale then
+        state.deferred = state.deferred or sellhunt.hasDeposits(state.character)
     end
     local list = {}
     for _, item in ipairs(state.items) do
@@ -617,7 +610,9 @@ local function observeInventory(state, line)
     if state.section == "equipped" then
         if broken(line) or protected(name) then state.protectedNames[name] = true end
         state.equipped[#state.equipped + 1] = name
+        state.equippedNames[name] = true
     elseif name ~= "" then
+        state.carriedNames[name] = true
         state.items[#state.items + 1] = {name = name, next = 1, broken = broken(line),
             quantity = game and game.quantity(label) or tonumber(label:match("^%s*(%d+)%s+")) or 1}
     end
@@ -704,6 +699,7 @@ local function tick()
             state.inventoryCount, state.items, state.equipped = 0, {}, {}
             state.section, state.sawEquipped, state.pickOrder = nil, nil, nil
             state.protectedNames, state.equippedOffsets, state.tried = {}, {}, {}
+            state.equippedNames, state.carriedNames = {}, {}
             state.target, state.selector, state.saleRecovery = nil, nil, nil
         end
     end
@@ -787,6 +783,7 @@ local function start(selling, preview, huntSale, ticket)
         huntSale = huntSale, tripSale = ticket, haggle = tools.haggle, startedAt = getEpoch(), payouts = {},
         phase = (selling or preview) and "scan" or "count", inventoryCount = 0,
         items = {}, protectedNames = {}, equipped = {}, equippedOffsets = {},
+        equippedNames = {}, carriedNames = {},
         tried = {}, handlers = {}, done = 0,
         delayUntil = 0, gmcpReadyAt = 0 }
     if huntSale then
@@ -795,13 +792,11 @@ local function start(selling, preview, huntSale, ticket)
         if ticket and ticket.confirmedOnly and not guard then
             return say("No verified starting inventory for this GrindTurning sale.")
         end
-        if (ticket and ticket.confirmedOnly) or (guard and guard.turning) then
+        if ticket and (ticket.confirmedOnly or (guard and guard.turning)) then
             local names = {}
-            if ticket then
-                ticket.confirmedOnly = true
-                for item in pairs(ticket.pickups) do names[guard.clean(item)] = true end
-                ticket.pickups = names
-            end
+            ticket.confirmedOnly = true
+            for item in pairs(ticket.pickups) do names[guard.clean(item)] = true end
+            ticket.pickups = names
             state.verifiedLoot = names
         end
         state.huntGuard = guard

@@ -1177,7 +1177,6 @@ function sellhunt.command(action, sellAll, loose)
     else
         current.book, current.packApi = backpackBook(player)
         current.packMiss = {}
-        if guard and guard.turning then current.turningItems = {} end
     end
     if loose then
         current.tripSale = loose.tripSale

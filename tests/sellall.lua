@@ -873,8 +873,9 @@ if DGCore and DGCore.modules.huntPacks then
             assert(ledger:beginRun(rows,{backpack={name=bag,items={["iron shield"]=1}},
                 ["2 backpack"]={name=bag,items={}}}, "grindturning"))
             output=""
-            startPacked({personal,opened(hemp),"A mining pick"})
-            done("No carried loot containers.")
+            startPacked({personal,"A mining pick", "A wooden club"})
+            sale("mining");paid("mining pick")
+            done("Sold 1.")
 
             local previous=DGCombatPackages
             local owner={isRunning=function() return true end, isSelling=function() return true end}
@@ -888,9 +889,9 @@ if DGCore and DGCore.modules.huntPacks then
             done("Finished.")
             assert(ticket.finished)
             DGCombatPackages=previous
-            print("PASS: GrindTurning sale skips unrelated containers and loose items, including manual SellHunt")
+            print("PASS: manual SellHunt sells loose wares while the automatic trip verifies pickups")
             if api.storesStartingInventory then
-                local proof = {backpack={name=bag,items={["iron shield"]=1}}, ["2 backpack"]={name=bag,items={}}}
+                local proof = {backpack={name=bag,items={["iron shield"]=1,["personal linen bag"]=1}}, ["2 backpack"]={name=bag,items={}}}
                 assert(ledger:beginRun(rows,proof,"grindturning",true))
                 local item = "wooden club"
                 local job = {name=bag,item=item,copies=2,starting=true}
