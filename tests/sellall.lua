@@ -933,6 +933,27 @@ if DGCore and DGCore.modules.huntPacks then
                 sale("hood");paid(chosen)
                 hunt("stop")
                 print("PASS: numbered extraction resolves two verified hood matches")
+                local finalProof = {backpack={name=bag,items={["iron shield"]=1}}, ["2 backpack"]={name=bag,items={}}}
+                assert(ledger:beginRun(rows,finalProof,"grindturning",true))
+                assert(ledger:transfer({name=bag,item="mining pick",copies=2},
+                    "You place the mining pick within your open large leather backpack.",false))
+                assert(ledger:transfer({name=bag,item="round applewood buckler",copies=2},
+                    "You place the round applewood buckler within your open large leather backpack.",false))
+                startPacked({"A short iron mace"})
+                sale("mace");paid("short iron mace")
+                huntInventory({})
+                inside("backpack",bag,"an iron shield and a round applewood buckler")
+                inside("2 backpack",bag,"a mining pick")
+                expect("get mining from 2 backpack")
+                reply("You remove the mining pick from your open large leather backpack.")
+                huntInventory({"A mining pick"})
+                sale("mining");paid("mining pick")
+                expect("get buckler from backpack")
+                reply("You remove the round applewood buckler from your open large leather backpack.")
+                huntInventory({"A round applewood buckler"})
+                sale("buckler");paid("round applewood buckler")
+                done("Finished.")
+                print("PASS: loose sale first, one scan, then last backpack to first")
             end
         end
     end

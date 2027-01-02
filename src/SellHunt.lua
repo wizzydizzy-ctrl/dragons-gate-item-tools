@@ -426,7 +426,8 @@ local function nextPack(c)
         return issue("pack inspect","look in "..job.selector)
     end
     c.packsRead = true
-    for _,dest in ipairs(c.packList) do
+    for index = #c.packList, 1, -1 do
+        local dest = c.packList[index]
         for name in pairs(c.book.data[dest.name].loot) do
             if packCount(dest,name) > 0 then
                 local word = packWord(c,dest,name)
