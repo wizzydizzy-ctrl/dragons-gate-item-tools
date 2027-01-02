@@ -33,11 +33,11 @@ end
 -- Only a pack identified inside another loot container can be unpacked.
 -- Never promote a pre-existing carried pack or a personal backpack.
 local function protected(item)
-    return not item.lootPack and api.protected(item.name)
+    return item.unverifiedTurningItem or (not item.lootPack and api.protected(item.name))
 end
 
 local function container(item)
-    return item.lootPack or (containerWords[containerWord(item.name)] and not protected(item))
+    return not protected(item) and (item.lootPack or containerWords[containerWord(item.name)])
 end
 
 local function inventoryRow(label, equipped, line)
@@ -316,7 +316,7 @@ function sellhunt.readGuard(player)
         return nil,"Backpack check incomplete. Open and carry every backpack, then restart the hunt or training with backpack on."
     end
     local names = book:personal()
-    if names then return {names=names, clean=packs.clean} end
+    if names then return {names=names, clean=packs.clean, turning=book.fromTurning and book:fromTurning()} end
 end
 
 function sellhunt.hasDeposits(player)
@@ -415,6 +415,7 @@ local function packReply(c,line)
         if ok==false then return stop("Unconfirmed backpack withdrawal. Check the item before selling.") end
         if ok then
             local item = {name=job.item}
+            if c.turningItems then c.turningItems[item.name] = true end
             if container(item) then
                 c.handbacks[item.name] = (c.handbacks[item.name] or 0)+1
             else
@@ -625,6 +626,7 @@ local function confirmedExtraction(receipt)
     if container(target) then
         current.contentsByBag[target.name] = nil
         local item = inventoryRow(receipt, false)
+        if current.turningItems then current.turningItems[current.huntGuard.clean(item.name)] = true end
         if target.lootPack then
             current.lootPacks[item.name] = true
             item.lootPack = true
@@ -662,6 +664,18 @@ local function observeInventory(line, lower)
     if lower == "items equipped:" then current.section, current.sawEquipped = "equipped", true; return end
     if lower == "items carried:" then current.section = "carried"; return end
     if lower:match("^your inventory totals ") and current.section == "carried" and current.sawEquipped then
+        if current.turningItems then
+            local counts = {}
+            for _,row in ipairs(current.rows) do
+                local name = current.huntGuard.clean(row.name)
+                counts[name] = (counts[name] or 0) + row.quantity
+            end
+            for _,row in ipairs(current.rows) do
+                local name = current.huntGuard.clean(row.name)
+                row.unverifiedTurningItem = not row.equipped and
+                    (not current.turningItems[name] or counts[name] ~= 1)
+            end
+        end
         if current.phase == "smith inventory" then return smith.inventory(current) end
         if current.justFromPack then
             local name = current.justFromPack
@@ -676,7 +690,7 @@ local function observeInventory(line, lower)
         if current.room == 1415 and current.preview and not current.previewReported then
             local loose = {}
             for _, row in ipairs(current.rows) do
-                if not row.equipped and not row.broken and not api.protected(row.name) and not container(row) then
+                if not row.equipped and not row.broken and not protected(row) and not container(row) then
                     loose[#loose+1] = row.name
                 end
             end
@@ -773,6 +787,7 @@ local function observe(line)
                 local name = row.name
                 if current.atPost and (row.locked or row.closed) and smith.eligible(row) then
                     current.handbacks[name] = (current.handbacks[name] or 0) + 1
+                    if current.turningItems then current.turningItems[current.huntGuard.clean(name)] = true end
                 else
                     current.refused[name] = true
                 end
@@ -1084,9 +1099,14 @@ function sellhunt.command(action, sellAll, loose)
     else
         current.book, current.packApi = backpackBook(player)
         current.packMiss = {}
+        if guard and guard.turning then current.turningItems = {} end
     end
     if loose then
         current.tripSale = loose.tripSale
+        if current.tripSale and current.tripSale.confirmedOnly then
+            current.turningItems = {}
+            for name in pairs(current.tripSale.pickups) do current.turningItems[name] = true end
+        end
         current.startedAt, current.packed = loose.startedAt, not loose.haggle
         for _, payment in ipairs(loose.payouts) do trackPayout(current, payment) end
         if not current.packed then

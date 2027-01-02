@@ -85,7 +85,7 @@ After `dgcore update`, use `thehunt backpack on` or `grindturning backpack on` t
 
 SellHunt checks all matching backpacks again before each withdrawal. It requires an exact recorded deposit, a unique item and a safe keyword. It verifies the game reply and checks inventory before selling. Containers follow your haggle setting. A changed backpack count, an unreadable record or ambiguous gear prevents automatic retrieval. The backpack itself is never sold. `sellall` never uses these records.
 
-SellHunt excludes starting gear and personal containers, including during the loose sale at Rurik’s. A partial scan blocks SellHunt until you open and carry every backpack and restart with storage on. Stopping or restarting keeps confirmed outstanding deposits. Turning off storage stops future deposits. Keep personal belongings out of loot bags, and avoid replacing a recorded item with an identical copy. The game provides descriptions without unique serial numbers. `sellall` keeps its separate rules for carried items.
+SellHunt excludes starting gear and personal containers, including during the loose sale at Rurik’s. After a GrindTurning backpack scan, manual SellHunt uses recorded backpack deposits. A Wet Bar trip can also sell confirmed loose pickups from the current run. A partial scan blocks SellHunt until you open and carry every backpack and restart with storage on. Stopping or restarting keeps confirmed outstanding deposits. Turning off storage stops future deposits. Keep personal belongings out of loot bags, and avoid replacing a recorded item with an identical copy. The game provides descriptions without unique serial numbers. `sellall` keeps its separate rules for carried items.
 
 ### Sell packed containers
 

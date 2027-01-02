@@ -13,6 +13,7 @@ end
 
 local tools = {
     protectsStartingInventory = true,
+    verifiesTurningLoot = true,
     version = version or "1.1.0", haggle = not DGItemTools or DGItemTools.haggle ~= false,
     sellHuntHaggle = not DGItemTools or DGItemTools.sellHuntHaggle ~= false,
     -- Export the same references used by GetAll, SellAll and SellHunt.
@@ -445,10 +446,23 @@ local function observeSaleInspection(state, lower, missing)
 end
 
 local function plan(state)
+    local verifiedLoot = state.verifiedLoot
+    local counts = {}
+    if verifiedLoot then
+        for _, item in ipairs(state.items) do
+            local name = state.huntGuard.clean(item.name)
+            counts[name] = (counts[name] or 0) + item.quantity
+        end
+    end
     for _, item in ipairs(state.items) do
+        local name = verifiedLoot and state.huntGuard.clean(item.name)
+        local verified = not verifiedLoot or (verifiedLoot[name] and counts[name] == 1)
+        if not verified then
+            state.protectedNames[item.name], item.reason = true, "unverified or duplicate pickup"
+        end
         item.roomFixture = inWetBar(state) and (item.name == "bar" or item.name == "wet bar")
         if state.selling and state.room == 1415 and not state.preview and sellhunt
-            and not item.broken and sellhunt.container(item) then
+            and verified and not item.broken and not protected(item.name) and sellhunt.container(item) then
             state.deferred, item.deferred = true, true
         end
         if item.deferred or item.roomFixture or protected(item.name) or (state.selling and item.broken)
@@ -463,7 +477,9 @@ local function plan(state)
         if not state.sawEquipped or state.section ~= "carried" then
             return stop("Incomplete inventory at the trading post.")
         end
-        if not state.deferred or state.huntGuard then
+        if verifiedLoot then
+            if sellhunt.hasDeposits(state.character) then state.deferred = true end
+        elseif not state.deferred or state.huntGuard then
             local seen = {}
             for _, item in ipairs(state.items) do
                 local name = item.name
@@ -767,6 +783,18 @@ local function start(selling, preview, huntSale, ticket)
     if huntSale then
         local guard, problem = sellhunt.readGuard(name)
         if problem then return say(problem) end
+        if ticket and ticket.confirmedOnly and not guard then
+            return say("No verified starting inventory for this GrindTurning sale.")
+        end
+        if (ticket and ticket.confirmedOnly) or (guard and guard.turning) then
+            local names = {}
+            if ticket then
+                ticket.confirmedOnly = true
+                for item in pairs(ticket.pickups) do names[guard.clean(item)] = true end
+                ticket.pickups = names
+            end
+            state.verifiedLoot = names
+        end
         state.huntGuard = guard
         state.haggle = tools.sellHuntHaggle
         say("SellHunt at Rurik. Selling eligible loose items first, then loot containers.")
@@ -830,12 +858,12 @@ end
 
 -- Keep the normal combat interlock for manual sales and every other
 -- script. Grant one sale to the suspended Wet Bar run, including Skugz.
-function tools.startTurningSale(owner, pickups)
+function tools.startTurningSale(owner, pickups, confirmedOnly)
     local entries = DGCombatPackages and DGCombatPackages.entries
     if not owner or not entries or entries.GrindTurning ~= owner or not owner.isSelling
         or not owner.isSelling() or not owner.isRunning() or not sellhunt
         or tools.isRunning() or roomNumber() ~= 1415 then return end
-    local ticket = {owner = owner, pickups = pickups or {}}
+    local ticket = {owner = owner, pickups = pickups or {}, confirmedOnly = confirmedOnly == true}
     start(true, false, true, ticket)
     if running and running.tripSale == ticket then return ticket end
 end

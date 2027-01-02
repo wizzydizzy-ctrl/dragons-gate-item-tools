@@ -869,5 +869,26 @@ if DGCore and DGCore.modules.huntPacks then
         end
         hunt("haggle on")
         print("PASS: personal loose items and containers excluded from both sale modes")
+        if ledger.fromTurning then
+            assert(ledger:beginRun(rows,{backpack={name=bag,items={["iron shield"]=1}},
+                ["2 backpack"]={name=bag,items={}}}, "grindturning"))
+            output=""
+            startPacked({personal,opened(hemp),"A mining pick"})
+            done("No carried loot containers.")
+
+            local previous=DGCombatPackages
+            local owner={isRunning=function() return true end, isSelling=function() return true end}
+            DGCombatPackages={entries={GrindTurning=owner}}
+            local fresh="open handmade pouch"
+            local ticket=assert(tools.startTurningSale(owner,{[fresh]=true,["mining pick"]=true},true))
+            huntInventory({personal,opened(hemp),"An "..fresh,"A mining pick","A short iron mace"})
+            sale("mining");paid("mining pick")
+            huntInventory({personal,opened(hemp),"An "..fresh,"A short iron mace"})
+            empty("pouch","handmade pouch")
+            done("Finished.")
+            assert(ticket.finished)
+            DGCombatPackages=previous
+            print("PASS: GrindTurning sale skips unrelated containers and loose items, including manual SellHunt")
+        end
     end
 end
